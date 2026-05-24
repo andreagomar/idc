@@ -1,0 +1,5 @@
+/data
+__pycache__/
+*.py[cod]
+# Bytecode cache and compiled Python files
+idc.egg-info/

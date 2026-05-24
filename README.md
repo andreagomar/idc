@@ -50,7 +50,7 @@ The work is organized into self-contained **Experimental Blocks** (`🧪 experim
     ```bash
     # Create and activate virtual environment
     python -m venv venv
-    source venv/bin/activate 
+    source venv/bin/activate
 
     # Install dependencies
     pip install -r requirements.txt
@@ -69,6 +69,6 @@ Example: **Running Experiment 1**
 # Navigate to the experiment folder
 cd experiment_1_rl_xai/
 
-# Consult the local README for specific commands, 
+# Consult the local README for specific commands,
 # but usually involves a main execution script:
 python src/run_rl_experiment.py --xai_method [LIME/SHAP/etc.] --config config/exp_1.yaml

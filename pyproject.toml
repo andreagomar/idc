@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idc"
+version = "0.1.0"
+description = "Machine learning and explainability project dependencies"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "torch>=2.0",
+    "captum>=0.7",
+    "shap>=0.44",
+    "lime>=0.2",
+    "dice-ml>=0.11",
+    "quantus>=0.5",
+    "scikit-learn>=1.4",
+    "xgboost>=2.0",
+    "pandas",
+    "numpy",
+    "matplotlib",
+    "seaborn",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black>=24.3",
+    "isort>=5.14",
+    "ruff>=0.0.314",
+    "mypy>=1.0",
+    "pre-commit>=4.4",
+    "pylint>=3.0",
+    # testing
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "pytest-mock>=3.0",
+    "tox>=4.8",
+]
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 88
+
+[tool.ruff]
+line-length = 88
+select = ["E", "F", "I", "C", "N"]
+target-version = "py312"
+
+[tool.mypy]
+python_version = 3.14
+check_untyped_defs = true
+ignore_missing_imports = true

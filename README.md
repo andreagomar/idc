@@ -63,6 +63,8 @@ The work is organized into self-contained **Experimental Blocks** (`🧪 experim
 
 For detailed instructions, hypotheses, and expected results for a specific block, please consult the dedicated `README.md` file within its folder.
 
+Algunos fragmentos de código fueron esbozados con ayuda de herramientas de autocompletado y asistentes de programación (Claude Code), y posteriormente corregidos y validados manualmente.
+
 Example: **Running Experiment 1**
 
 ```bash

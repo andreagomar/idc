@@ -1,5 +1,12 @@
-/data
+# Byte-compiled / optimized / DLL files
+.vscode/
+.venv/
+.mypy_cache/
+.pytest_cache/
 __pycache__/
 *.py[cod]
-# Bytecode cache and compiled Python files
 idc.egg-info/
+*/artifacts/
+
+.claude/
+.CLAUDE.*

@@ -2,6 +2,13 @@
 # This code is part of the PhD in Artificial Intelligence at UPM.
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
+"""
+Pairwise and ranking-based comparison utilities for XAI attribution methods.
+Provides tools for measuring agreement and disagreement between two
+explanation methods, building method rankings over a set of experimental
+contexts, and computing cross-metric correlation matrices from those rankings.
+"""
+
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -11,25 +18,52 @@ from sklearn.feature_selection import mutual_info_regression
 
 
 def mi_between_methods(phi_A: np.ndarray, phi_B: np.ndarray, seed: int = 42) -> float:
-    """KSG mutual information estimate averaged feature-by-feature.
-
-    Uses sklearn's mutual_info_regression on matched feature columns.
-    Returns mean MI (scalar). Higher = more shared information.
     """
-    N, d = phi_A.shape
+    Estimate mutual information between two attribution arrays feature-by-feature.
+    Uses the KSG (Kraskov-Stogbauer-Grassberger) estimator implemented in
+    sklearn's mutual_info_regression, applied column-by-column, and averages
+    the result across non-degenerate features (those with standard deviation
+    above 1e-8).
+
+    Args:
+        phi_A: Attribution matrix of shape (N, d) for method A.
+        phi_B: Attribution matrix of shape (N, d) for method B. Must share
+            the same shape as phi_A.
+        seed: Random state forwarded to mutual_info_regression. Defaults to 42.
+
+    Returns:
+        Mean mutual information across features as a scalar float. Higher
+        values indicate more shared information between the two attribution
+        vectors. Returns 0.0 when all features are degenerate.
+    """
+    _, d = phi_A.shape
     mis = []
     for j in range(d):
         if np.std(phi_A[:, j]) < 1e-8 or np.std(phi_B[:, j]) < 1e-8:
             continue
-        mi = mutual_info_regression(phi_A[:, j:j + 1], phi_B[:, j], random_state=seed)[0]
+        mi = mutual_info_regression(
+            phi_A[:, j : j + 1], phi_B[:, j], random_state=seed
+        )[0]
         mis.append(mi)
     return float(np.mean(mis)) if mis else 0.0
 
 
 def rank_disagreement(phi_A: np.ndarray, phi_B: np.ndarray) -> float:
-    """1 - mean Spearman rho across instances. Higher = more disagreement.
+    """
+    Compute rank disagreement between two attribution arrays.
+    Calculates 1 - mean Spearman rho over all instances. A value of 0
+    means perfect rank agreement; 1 means no correlation; values greater
+    than 1 indicate systematic rank reversal (mean rho < 0). Non-finite
+    Spearman values (e.g. from constant arrays) are excluded from the mean.
 
-    Values > 1 are possible when mean rho < 0 (systematic rank reversal).
+    Args:
+        phi_A: Attribution matrix of shape (N, d) for method A.
+        phi_B: Attribution matrix of shape (N, d) for method B. Must share
+            the same shape as phi_A.
+
+    Returns:
+        Scalar float. Higher values indicate greater disagreement between
+        the feature rankings produced by the two methods.
     """
     rhos = [spearmanr(phi_A[i], phi_B[i]).statistic for i in range(len(phi_A))]
     rhos = [r for r in rhos if np.isfinite(r)]
@@ -41,22 +75,35 @@ def build_rankings(
     metric_cols: List[str],
     methods_nornd: Optional[List[str]] = None,
 ) -> Dict:
-    """Build per-(D, f, metric) ranking dicts from a metrics DataFrame.
+    """
+    Build per-context method rankings from a metrics DataFrame.
+    Groups the DataFrame by (D, f) - dataset and model identifiers - and,
+    within each group, ranks methods by their mean value on each metric
+    column. Contexts with fewer than two distinct metric values are omitted.
 
-    Excludes RND (or any method not in methods_nornd if supplied).
-    Returns dict keyed by (D, f, metric_col) → pd.Series(method → rank).
+    Args:
+        df: DataFrame with at minimum the columns ``D``, ``f``, ``method``,
+            and one column per name listed in metric_cols.
+        metric_cols: List of column names to rank methods on.
+        methods_nornd: If provided, only rows whose ``method`` value appears
+            in this list are included. Typically used to exclude a random
+            baseline such as RND.
+
+    Returns:
+        Dict mapping (D, f, metric_col) to a pd.Series with method names
+        as the index and their ranks as values (lower rank = higher mean).
     """
     rankings: Dict = {}
     if methods_nornd is not None:
-        df = df[df['method'].isin(methods_nornd)]
-    for (D, f), grp in df.groupby(['D', 'f']):
+        df = df[df["method"].isin(methods_nornd)]
+    for (D, f), grp in df.groupby(["D", "f"]):
         for mc in metric_cols:
             if mc not in grp.columns:
                 continue
-            vals = grp.groupby('method')[mc].mean().dropna()
+            vals = grp.groupby("method")[mc].mean().dropna()
             if vals.nunique() < 2:
                 continue
-            rankings[(D, f, mc)] = vals.rank(method='average', ascending=False)
+            rankings[(D, f, mc)] = vals.rank(method="average", ascending=False)
     return rankings
 
 
@@ -64,10 +111,22 @@ def correlation_matrix_from_rankings(
     rankings: Dict,
     metric_cols: List[str],
 ) -> pd.DataFrame:
-    """Compute |Spearman rho| matrix between metric ranking vectors.
+    """
+    Compute an absolute Spearman correlation matrix between metric rankings.
+    For each pair of metrics (mA, mB), collects matching (method, D, f) rank
+    pairs across all contexts and computes |Spearman rho|. The resulting
+    matrix is symmetric with ones on the diagonal. Pairs with fewer than
+    three matched observations or with constant rank vectors are left as NaN.
 
-    Concatenates matched (method, context) pairs across all (D, f) contexts.
-    Returns a symmetric DataFrame indexed and columned by metric_cols.
+    Args:
+        rankings: Dict produced by :func:`build_rankings`, keyed by
+            (D, f, metric_col) and mapping to pd.Series(method -> rank).
+        metric_cols: List of metric names that define the matrix axes.
+
+    Returns:
+        Symmetric pd.DataFrame of shape (len(metric_cols), len(metric_cols))
+        indexed and columned by metric_cols, with values in [0, 1]. NaN
+        entries indicate insufficient data for a given metric pair.
     """
     C = pd.DataFrame(np.nan, index=metric_cols, columns=metric_cols)
     for mA in metric_cols:
@@ -86,8 +145,16 @@ def correlation_matrix_from_rankings(
                 for m in common:
                     a = ranks.loc[m]
                     b = ranks_B.loc[m]
-                    a = float(np.asarray(a).mean()) if hasattr(a, '__len__') else float(a)
-                    b = float(np.asarray(b).mean()) if hasattr(b, '__len__') else float(b)
+                    a = (
+                        float(np.asarray(a).mean())
+                        if hasattr(a, "__len__")
+                        else float(a)
+                    )
+                    b = (
+                        float(np.asarray(b).mean())
+                        if hasattr(b, "__len__")
+                        else float(b)
+                    )
                     vA.append(a)
                     vB.append(b)
             if len(vA) < 3 or len(set(vA)) < 2 or len(set(vB)) < 2:

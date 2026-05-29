@@ -2,6 +2,18 @@
 # This code is part of the PhD in Artificial Intelligence at UPM.
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
+"""
+Fidelity metrics for post-hoc XAI attribution methods.
+Implements three complementary measures of how faithfully attribution
+vectors reflect the underlying model behaviour:
+
+- AOPC        : Area Over Perturbation Curve (Samek et al., 2017).
+- Infidelity  : Expected squared error between attribution-predicted and
+                actual prediction changes (Yeh et al., 2019).
+- Completeness: Axiom-based check that attribution sums equal the
+                prediction difference with respect to a baseline.
+"""
+
 from typing import Callable, Optional
 
 import numpy as np
@@ -14,10 +26,30 @@ def aopc(
     x_baseline: np.ndarray,
     K: Optional[int] = None,
 ) -> np.ndarray:
-    """AOPC (Area Over Perturbation Curve), Samek 2017.
+    """
+    Compute the Area Over Perturbation Curve (AOPC).
+    Features are masked in descending |phi| order and replaced by the
+    corresponding baseline value. The mean prediction drop over the first
+    K perturbation steps is returned as a per-instance fidelity score.
 
-    Features are masked in descending |phi| order, replaced by x_baseline.
-    Returns mean drop per instance (N,). Higher = better faithfulness.
+    Reference: Samek et al. (2017), "Evaluating the Visualization of
+    What a Deep Neural Network has Learned."
+
+    Args:
+        phi: Attribution matrix of shape (N, d), where N is the number of
+            instances and d the number of features.
+        x: Input data of shape (N, d). A copy is made internally; the
+            original array is not modified.
+        predict_fn: Callable that accepts an array of shape (N, d) and
+            returns a 1-D prediction array of shape (N,).
+        x_baseline: Baseline feature vector of shape (d,) or broadcastable
+            to (N, d). Replaces masked features at each perturbation step.
+        K: Number of perturbation steps. Defaults to min(d, 10).
+
+    Returns:
+        ndarray of shape (N,) with the mean prediction drop per instance
+        across perturbation steps 1 to K. Higher values indicate greater
+        faithfulness of the attribution method.
     """
     N, d = phi.shape
     if K is None:
@@ -41,13 +73,31 @@ def infidelity(
     sigma: float = 0.1,
     seed: int = 42,
 ) -> np.ndarray:
-    """Infidelity (Yeh 2019). Lower = better.
+    """
+    Compute the Infidelity score (expected squared fidelity error).
+    Estimates E[(phi·delta - (f(x) - f(x-delta)))^2] via random Gaussian
+    perturbations delta ~ N(0, sigma^2 * I).
 
-    Estimates E[(phi·delta - (f(x) - f(x-delta)))^2] via Gaussian perturbations.
-    Returns per-instance scalar (N,).
+    Reference: Yeh et al. (2019), "On the (In)fidelity and Sensitivity
+    of Explanations."
+
+    Args:
+        phi: Attribution matrix of shape (N, d).
+        x: Input data of shape (N, d).
+        predict_fn: Callable that maps an array of shape (N, d) to a
+            1-D prediction array of shape (N,).
+        n_pert: Number of Gaussian perturbations used to estimate the
+            expectation. Defaults to 20.
+        sigma: Standard deviation of the Gaussian noise. Defaults to 0.1.
+        seed: Seed for the random number generator. Defaults to 42.
+
+    Returns:
+        ndarray of shape (N,) with the per-instance infidelity estimate.
+        Lower values indicate that attributions more accurately predict
+        how the model output changes under perturbation.
     """
     rng = np.random.default_rng(seed)
-    N, d = phi.shape
+    N, _ = phi.shape
     fx = predict_fn(x)
     sq = np.zeros(N)
     for _ in range(n_pert):
@@ -65,7 +115,24 @@ def completeness(
     predict_fn: Callable,
     x_baseline: np.ndarray,
 ) -> np.ndarray:
-    """|sum(phi) - (f(x) - f(x_baseline))| per instance. Lower = better (closer to Shapley axiom)."""
+    """
+    Compute the Completeness axiom violation per instance.
+    Measures |sum(phi) - (f(x) - f(x_baseline))| for each instance.
+    A value close to zero means the attribution satisfies the Shapley
+    efficiency (completeness) property.
+
+    Args:
+        phi: Attribution matrix of shape (N, d).
+        x: Input data of shape (N, d).
+        predict_fn: Callable that maps an array of shape (N, d) to a
+            1-D prediction array of shape (N,).
+        x_baseline: Baseline feature vector of shape (d,) or broadcastable
+            to (N, d). Typically the training-set mean or the zero vector.
+
+    Returns:
+        ndarray of shape (N,) with per-instance completeness violation.
+        Lower values are better (closer to satisfying the Shapley axiom).
+    """
     x_b = np.broadcast_to(x_baseline, x.shape)
     delta_f = predict_fn(x) - predict_fn(x_b)
     return np.abs(phi.sum(axis=1) - delta_f)

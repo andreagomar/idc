@@ -66,7 +66,7 @@ def _group(metric, real_vals, rnd_val):
 
 
 def test_informative_collapsed_when_zero_variance():
-    """All real methods have the same value → variance is zero → metric is collapsed."""
+    """All real methods have the same value -> variance is zero -> metric is collapsed."""
     df = _group("AOPC_mean", [0.1, 0.1, 0.1], rnd_val=0.05)
     ok, reason = metric_is_informative("AOPC_mean", df, {"informative_eps": 0.01})
     assert not ok
@@ -78,7 +78,7 @@ def test_informative_rnd_leads_higher_better():
     RND leads when it has a higher value than the best real method on a higher-better
     metric.
     """
-    # RND >= max of real methods on a higher-better metric → rnd_leads
+    # RND >= max of real methods on a higher-better metric -> rnd_leads
     df = _group("AOPC_mean", [0.1, 0.2, 0.3], rnd_val=0.5)
     ok, reason = metric_is_informative("AOPC_mean", df, {"informative_eps": 0.01})
     assert not ok
@@ -90,7 +90,7 @@ def test_informative_rnd_leads_lower_better():
     RND leads when it has a lower value than the best real method on a lower-better
     metric.
     """
-    # RND <= min of real methods on a lower-better metric → rnd_leads
+    # RND <= min of real methods on a lower-better metric -> rnd_leads
     df = _group("INFD_mean", [0.1, 0.2, 0.3], rnd_val=0.05)
     ok, reason = metric_is_informative("INFD_mean", df, {"informative_eps": 0.01})
     assert not ok
@@ -184,7 +184,7 @@ def test_independent_lower_better_metric_triggers_for_best(df_metrics):
     """
     grp = df_metrics[df_metrics["D"] == "D1"]
     ig_row = grp[grp["method"] == "IG"].iloc[0]
-    # IG has the lowest INFD_mean → should beat P25 threshold
+    # IG has the lowest INFD_mean -> should beat P25 threshold
     triggers = is_independent(ig_row, grp, ["INFD_mean"], lower_better=["INFD_mean"])
     assert "INFD_mean" in triggers
 
@@ -193,7 +193,7 @@ def test_independent_lower_better_metric_triggers_for_best(df_metrics):
 
 
 def test_dissociable_full_when_both_pass(th):
-    """Both RankDis and MI pass their respective thresholds → should be fully dissociable."""
+    """Both RankDis and MI pass their respective thresholds -> should be fully dissociable."""
     row = pd.Series({"RankDis": 0.90, "MI": 0.10})
     result = is_dissociable(row, mi_median_group=0.50, th=th)
     assert result["rd_pass"]
@@ -204,7 +204,7 @@ def test_dissociable_full_when_both_pass(th):
 
 def test_dissociable_partial_rd_only(th):
     """
-    RankDis passes but MI does not → should be partially dissociable based on RankDis
+    RankDis passes but MI does not -> should be partially dissociable based on RankDis
     alone.
     """
     row = pd.Series({"RankDis": 0.90, "MI": 0.80})
@@ -214,7 +214,7 @@ def test_dissociable_partial_rd_only(th):
 
 
 def test_dissociable_partial_mi_only(th):
-    """MI passes but RankDis does not → should be partially dissociable based on MI alone."""
+    """MI passes but RankDis does not -> should be partially dissociable based on MI alone."""
     row = pd.Series({"RankDis": 0.30, "MI": 0.10})
     result = is_dissociable(row, mi_median_group=0.50, th=th)
     assert not result["Dis_full"]
@@ -262,7 +262,7 @@ def test_metric_satisfied_infd_below_group_median(df_metrics, th):
     """IG should satisfy INFD since it's below the group median, while RND does not."""
     grp = df_metrics[df_metrics["D"] == "D1"]
     ig_row = grp[grp["method"] == "IG"].iloc[0]
-    # IG INFD_mean = 0.05; group median = (0.07+0.09)/2 = 0.08 → 0.05 < 0.08
+    # IG INFD_mean = 0.05; group median = (0.07+0.09)/2 = 0.08 -> 0.05 < 0.08
     assert metric_satisfied(ig_row, "INFD_mean", grp, th)
 
 

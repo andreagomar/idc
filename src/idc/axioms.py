@@ -18,7 +18,7 @@ Implements the four evaluation criteria used in the IDC framework:
                     coverage requires satisfying enough families.
 """
 
-from typing import Dict, List, Tuple
+from typing import Hashable
 
 import numpy as np
 import pandas as pd
@@ -53,8 +53,8 @@ def compute_aopc_adjusted(df: pd.DataFrame, rnd_key: str = "RND") -> pd.DataFram
 def metric_is_informative(
     metric: str,
     df_group: pd.DataFrame,
-    th: Dict,
-) -> Tuple[bool, str]:
+    th: dict[str, float],
+) -> tuple[bool, str]:
     """
     Check whether a metric has meaningful signal within a single (D, f) group.
     A metric is considered degenerate - and therefore non-informative - under
@@ -99,8 +99,8 @@ def metric_is_informative(
 
 def build_informativeness_table(
     df: pd.DataFrame,
-    metrics: List[str],
-    th: Dict,
+    metrics: list[str],
+    th: dict[str, float],
 ) -> pd.DataFrame:
     """
     Build a per-(D, f, metric) informativeness summary table.
@@ -135,10 +135,10 @@ def build_informativeness_table(
 def is_independent(
     row: pd.Series,
     df_group: pd.DataFrame,
-    eval_metrics: List[str],
-    lower_better: List[str],
+    eval_metrics: list[str],
+    lower_better: list[str],
     eps: float = 0.01,
-) -> List[str]:
+) -> list[str]:
     """
     Return the metrics on which this method beats the group's percentile threshold.
     For each metric, the threshold is P75 (for higher-better metrics) or P25
@@ -162,11 +162,11 @@ def is_independent(
         List of metric names for which this method beats the P75 or P25
         threshold. An empty list means no threshold was exceeded.
     """
-    triggers = []
+    triggers: list[str] = []
     for metric in eval_metrics:
         if metric not in df_group.columns:
             continue
-        vals = df_group[df_group["method"] != "RND"][metric].values
+        vals: np.ndarray = df_group[df_group["method"] != "RND"][metric].values
         if len(vals) < 2:
             continue
         spread = vals.max() - vals.min()
@@ -183,8 +183,8 @@ def is_independent(
 def is_dissociable(
     row: pd.Series,
     mi_median_group: float,
-    th: Dict,
-) -> Dict[str, bool]:
+    th: dict[str, float],
+) -> dict[str, bool]:
     """
     Check whether a method pair satisfies the dissociability criterion.
     Dissociability is evaluated on two independent signals:
@@ -224,7 +224,7 @@ def metric_satisfied(
     row: pd.Series,
     metric: str,
     df_group: pd.DataFrame,
-    th: Dict,
+    th: dict[str, float],
 ) -> bool:
     """
     Return True if this method satisfies the coverage threshold for a given metric.
@@ -271,8 +271,8 @@ def metric_satisfied(
 def compute_coverage(
     df: pd.DataFrame,
     df_dis: pd.DataFrame,
-    families: Dict[str, List[str]],
-    th: Dict,
+    families: dict[str, list[str]],
+    th: dict[str, float],
 ) -> pd.DataFrame:
     """
     Compute per-(D, f, method) family coverage and global coverage scores.
@@ -300,17 +300,17 @@ def compute_coverage(
         - ``Cov_n_families``  : number of families that cover.
         - ``Cov_global``      : True if Cov_n_families >= cov_global_min_fams.
     """
-    rows = []
+    rows: list[dict[str, Hashable | float]] = []
     for (D, f), grp in df.groupby(["D", "f"]):
         for _, row in grp.iterrows():
-            rec = {"D": D, "f": f, "method": row["method"]}
+            rec: dict[str, Hashable | float] = {"D": D, "f": f, "method": row["method"]}
             for fam_name, metrics in families.items():
                 sat = sum(metric_satisfied(row, m, grp, th) for m in metrics)
                 rec[f"{fam_name}_count"] = sat
                 rec[f"{fam_name}_covers"] = sat >= min(
                     th["cov_family_min_pass"], len(metrics)
                 )
-            fam_passes = sum(rec[f"{fam}_covers"] for fam in families)
+            fam_passes: int = sum(rec[f"{fam}_covers"] for fam in families)
             rec["Cov_n_families"] = fam_passes
             rec["Cov_global"] = fam_passes >= th["cov_global_min_fams"]
             rows.append(rec)
@@ -322,7 +322,7 @@ def dis_matrix(
     f: str,
     df_dis: pd.DataFrame,
     kind: str = "Dis_full",
-) -> Tuple[np.ndarray, List[str]]:
+) -> tuple[np.ndarray, list[str]]:
     """
     Build a binary dissociability matrix for a single (D, f) context.
     Constructs a square integer matrix M where M[i, j] = 1 if the pair

@@ -22,6 +22,7 @@ import numpy as np
 import shap
 import torch
 import torch.nn as nn
+import xgboost
 from captum.attr import DeepLift, IntegratedGradients, NoiseTunnel
 
 # ── predict_fn factories ──────────────────────────────────────────────
@@ -74,7 +75,7 @@ def predict_fn_mlp_clf(model: nn.Module, device: str = "cpu") -> Callable:
     return _fn
 
 
-def predict_fn_xgb_reg(model) -> Callable:
+def predict_fn_xgb_reg(model: xgboost.XGBRegressor) -> Callable:
     """
     Create a numpy predict callable for an XGBoost regressor.
 
@@ -88,7 +89,7 @@ def predict_fn_xgb_reg(model) -> Callable:
     return lambda X: model.predict(X)
 
 
-def predict_fn_xgb_clf(model) -> Callable:
+def predict_fn_xgb_clf(model: xgboost.XGBClassifier) -> Callable:
     """
     Create a numpy predict callable that returns class probabilities for an XGBoost
     classifier.
@@ -103,7 +104,7 @@ def predict_fn_xgb_clf(model) -> Callable:
     return lambda X: model.predict_proba(X)
 
 
-def predict_fn_xgb_margin(model) -> Callable:
+def predict_fn_xgb_margin(model: xgboost.XGBClassifier) -> Callable:
     """
     Create a numpy predict callable that returns log-odds margin for an XGBoost classifier.
 
@@ -316,7 +317,7 @@ def attribute_lime(
     predict_fn: Callable,
     X: np.ndarray,
     X_train_background: np.ndarray,
-    feature_names: list,
+    feature_names: list[str],
     task: str,
     target_class: Optional[Union[int, np.ndarray]] = None,
     num_features: Optional[int] = None,
@@ -386,7 +387,7 @@ def attribute_lime(
 
 
 def attribute_treeshap(
-    model,
+    model: xgboost.XGBModel,
     X: np.ndarray,
     target_class: Optional[Union[int, np.ndarray]] = None,
 ) -> np.ndarray:

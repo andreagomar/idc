@@ -15,7 +15,7 @@ from typing import List, Tuple
 
 import numpy as np
 import pandas as pd
-from sklearn.datasets import fetch_california_housing
+from sklearn.datasets import fetch_california_housing, fetch_openml
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
@@ -75,7 +75,7 @@ def load_adult() -> pd.DataFrame:
             and the OpenML fallback fail.
     """
     try:
-        dfs = []
+        dfs: list[pd.DataFrame] = []
         for url, skip in [
             (
                 "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.data",
@@ -97,12 +97,11 @@ def load_adult() -> pd.DataFrame:
         df = pd.concat(dfs, ignore_index=True)
         df["income"] = df["income"].str.rstrip(".").str.strip()
         return df.dropna().reset_index(drop=True)
+
     except Exception as e:
         print(f"UCI load failed ({e}). Falling back to fetch_openml...")
-        from sklearn.datasets import fetch_openml
-
         bunch = fetch_openml("adult", version=2, as_frame=True)
-        df = (
+        df: pd.DataFrame = (
             bunch.frame.rename(columns={"class": "income"})
             .dropna()
             .reset_index(drop=True)

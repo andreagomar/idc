@@ -9,7 +9,7 @@ explanation methods, building method rankings over a set of experimental
 contexts, and computing cross-metric correlation matrices from those rankings.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, Hashable, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -65,7 +65,9 @@ def rank_disagreement(phi_A: np.ndarray, phi_B: np.ndarray) -> float:
         Scalar float. Higher values indicate greater disagreement between
         the feature rankings produced by the two methods.
     """
-    rhos = [spearmanr(phi_A[i], phi_B[i]).statistic for i in range(len(phi_A))]
+    rhos: List[float] = [
+        spearmanr(phi_A[i], phi_B[i]).statistic for i in range(len(phi_A))
+    ]
     rhos = [r for r in rhos if np.isfinite(r)]
     return 1.0 - (float(np.mean(rhos)) if rhos else 0.0)
 
@@ -74,7 +76,7 @@ def build_rankings(
     df: pd.DataFrame,
     metric_cols: List[str],
     methods_nornd: Optional[List[str]] = None,
-) -> Dict:
+) -> Dict[tuple[Hashable, Hashable, str], pd.Series]:
     """
     Build per-context method rankings from a metrics DataFrame.
     Groups the DataFrame by (D, f) - dataset and model identifiers - and,
@@ -93,7 +95,7 @@ def build_rankings(
         Dict mapping (D, f, metric_col) to a pd.Series with method names
         as the index and their ranks as values (lower rank = higher mean).
     """
-    rankings: Dict = {}
+    rankings: Dict[tuple[Hashable, Hashable, str], pd.Series] = {}
     if methods_nornd is not None:
         df = df[df["method"].isin(methods_nornd)]
     for (D, f), grp in df.groupby(["D", "f"]):
@@ -108,7 +110,7 @@ def build_rankings(
 
 
 def correlation_matrix_from_rankings(
-    rankings: Dict,
+    rankings: Dict[tuple[Hashable, Hashable, str], pd.Series],
     metric_cols: List[str],
 ) -> pd.DataFrame:
     """
@@ -134,7 +136,8 @@ def correlation_matrix_from_rankings(
             if mA == mB:
                 C.loc[mA, mB] = 1.0
                 continue
-            vA, vB = [], []
+            vA: List[float] = []
+            vB: List[float] = []
             for (D, f, met), ranks in rankings.items():
                 if met != mA:
                     continue

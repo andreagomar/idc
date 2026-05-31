@@ -180,7 +180,7 @@ def test_sufficiency_all_features_gives_zero_loss(x, x_baseline, linear_predict_
     Test that sufficiency is zero when all features are included in the top-k set,
     since then x_topk == x and f(x_topk) == f(x).
     """
-    # k = d → x_topk == x -> f(x_topk) == f(x) -> sufficiency = 0
+    # k = d -> x_topk == x -> f(x_topk) == f(x) -> sufficiency = 0
     N, d = x.shape
     phi_ones = np.ones((N, d), dtype=np.float32)
     result = sufficiency(phi_ones, x, linear_predict_fn, x_baseline, k=d)

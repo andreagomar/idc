@@ -67,7 +67,8 @@ def sensitivity_n(
     correlations = np.zeros((N, len(ns)))
     for ni, n in enumerate(ns):
         for inst in range(N):
-            attr_sums, pred_changes = [], []
+            attr_sums: list[float] = []
+            pred_changes: list[float] = []
             for _ in range(n_samples_per_n):
                 S = rng.choice(d, size=n, replace=False)
                 attr_sums.append(phi[inst, S].sum())
@@ -154,9 +155,9 @@ def stability_rank(
     N = len(x)
     nbrs = NearestNeighbors(n_neighbors=min(k + 1, N)).fit(x)
     _, idxs = nbrs.kneighbors(x)
-    rhos = np.zeros(N)
+    rhos: np.ndarray = np.zeros(N)
     for i in range(N):
-        vals = []
+        vals: list[float] = []
         for j in idxs[i, 1:]:
             if np.std(phi[i]) > 1e-8 and np.std(phi[j]) > 1e-8:
                 vals.append(spearmanr(phi[i], phi[j]).statistic)

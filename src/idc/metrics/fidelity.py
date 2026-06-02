@@ -111,28 +111,33 @@ def infidelity(
 
 def completeness(
     phi: np.ndarray,
-    x: np.ndarray,
-    predict_fn: Callable,
-    x_baseline: np.ndarray,
+    model_pred_x: np.ndarray,
+    baseline_pred: float | np.ndarray,
 ) -> np.ndarray:
     """
     Compute the Completeness axiom violation per instance.
-    Measures |sum(phi) - (f(x) - f(x_baseline))| for each instance.
-    A value close to zero means the attribution satisfies the Shapley
-    efficiency (completeness) property.
+    Measures |sum(phi) - (model_pred_x - baseline_pred)| for each instance.
+    A value close to zero means the attribution satisfies the efficiency
+    (completeness) axiom in the output space where it was computed.
+
+    baseline_pred must match the reference distribution used by the attribution
+    method — NOT a fixed training-mean baseline for all methods:
+    - Gradient methods (IG, SG, DL): f(zeros), since Captum integrates from the
+      zero feature vector.
+    - KernelSHAP: mean(f(background)), the KernelExplainer expected_value.
+    - TreeSHAP: TreeExplainer(model).expected_value.
+    - LIME / RND: f(x_mean) as a reference comparison (axiom not expected).
 
     Args:
         phi: Attribution matrix of shape (N, d).
-        x: Input data of shape (N, d).
-        predict_fn: Callable that maps an array of shape (N, d) to a
-            1-D prediction array of shape (N,).
-        x_baseline: Baseline feature vector of shape (d,) or broadcastable
-            to (N, d). Typically the training-set mean or the zero vector.
+        model_pred_x: Model output for each instance, shape (N,). Must be in the
+            same output space as the attribution method (e.g. logit for gradient
+            methods, margin for XGB margin-based SHAP).
+        baseline_pred: Baseline model output, scalar or broadcastable to (N,).
+            Must correspond to the reference used by the attribution method.
 
     Returns:
         ndarray of shape (N,) with per-instance completeness violation.
-        Lower values are better (closer to satisfying the Shapley axiom).
+        Lower values indicate closer satisfaction of the axiom.
     """
-    x_b = np.broadcast_to(x_baseline, x.shape)
-    delta_f = predict_fn(x) - predict_fn(x_b)
-    return np.abs(phi.sum(axis=1) - delta_f)
+    return np.abs(phi.sum(axis=1) - (model_pred_x - np.asarray(baseline_pred)))

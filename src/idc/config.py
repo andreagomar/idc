@@ -26,13 +26,27 @@ HIGHER_BETTER / LOWER_BETTER
     Lists of metric names partitioned by their optimisation direction.
 METRIC_TO_PROPS
     Maps each metric column name to the set of XAI properties it measures.
-    Property codes: FF=Functional Fidelity, CA=Class Alignment,
-    PM=Post-hoc Minimality, CL=Completeness, RB=Robustness.
+    Property codes: FF=Functional Fidelity, CA=Causality/Counterfactuals,
+    PM=Parsimony, CL=Completeness, RB=Robustness, FA=Fairness.
 PROPERTIES_MEASURED
     Set of property codes addressed by at least one metric in the suite.
+    Includes FA: the Fairness axis is covered by EQL_mean / EQT_mean, which
+    are prototype implementations computed in NB03 and used as independence
+    triggers in NB04.  FA is intentionally excluded from the minimal-suite
+    greedy (NB05) because it requires sensitive-attribute annotation and
+    operates at a smaller absolute scale than technical metrics — it is
+    presented as a worked example of extending the IDC framework to normative
+    dimensions rather than as part of the core evaluation repertoire.
 PROPERTIES_OPEN
-    Set of property codes not covered by any implemented metric
-    (CC, CR, TR, CT, FA).
+    Set of property codes with no implemented metric in the current pipeline.
+    Current open gaps: CC (Coherence — requires user study), CR
+    (Comprehensibility — requires user study), TR (Transparency — not
+    directly computable from attribution vectors), CT (Contrastivity —
+    requires explicit alternative prediction targets).  Note: CA
+    (Causality / Counterfactuals) is partially addressed by CAA_mean and the
+    proposed DFS metric in :mod:`idc.metrics.causality`; SUFF_mean also maps
+    to CA but is globally degenerate.  FA (Fairness) is in PROPERTIES_MEASURED
+    as a prototype, not here.
 """
 
 SEED_F1 = 42
@@ -59,8 +73,22 @@ FAMILIES = {
     "B_robustness": ["SENS_mean", "LIPS_mean"],
     "D_sparsity_cov": ["GINI_mean", "SUFF_mean"],
 }
-HIGHER_BETTER = ["AOPC_adj", "AOPC_mean", "SENS_mean", "STAB_mean", "GINI_mean"]
-LOWER_BETTER = ["INFD_mean", "LIPS_mean", "COMP_mean", "SUFF_mean"]
+HIGHER_BETTER = [
+    "AOPC_adj",
+    "AOPC_mean",
+    "SENS_mean",
+    "STAB_mean",
+    "GINI_mean",
+    "CAA_mean",
+]
+LOWER_BETTER = [
+    "INFD_mean",
+    "LIPS_mean",
+    "COMP_mean",
+    "SUFF_mean",
+    "EQL_mean",
+    "EQT_mean",
+]
 
 METRIC_TO_PROPS = {
     "AOPC_mean": {"FF"},
@@ -71,6 +99,9 @@ METRIC_TO_PROPS = {
     "STAB_mean": {"RB"},
     "GINI_mean": {"PM"},
     "SUFF_mean": {"FF", "CA", "PM"},
+    "CAA_mean": {"CA"},
+    "EQL_mean": {"FA"},
+    "EQT_mean": {"FA"},
 }
-PROPERTIES_MEASURED = {"FF", "CA", "PM", "CL", "RB"}
-PROPERTIES_OPEN = {"CC", "CR", "TR", "CT", "FA"}
+PROPERTIES_MEASURED = {"FF", "CA", "PM", "CL", "RB", "FA"}
+PROPERTIES_OPEN = {"CC", "CR", "TR", "CT"}

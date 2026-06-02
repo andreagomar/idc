@@ -166,3 +166,101 @@ def correlation_matrix_from_rankings(
             if not np.isnan(rho):
                 C.loc[mA, mB] = abs(rho)
     return C
+
+
+def permtest_rho(
+    vA: List[float],
+    vB: List[float],
+    B: int = 5000,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """
+    Two-sided permutation p-value for |Spearman rho| on pre-pooled rank vectors.
+    Permutes vA B times and counts how often |rho_perm| >= |rho_obs|.
+    Makes no distributional assumptions; valid at any effective N.
+
+    Args:
+        vA: Pooled rank values for metric A, length >= 3.
+        vB: Pooled rank values for metric B, same length as vA.
+        B: Number of permutation replicates. Defaults to 5000.
+        seed: Random seed for reproducibility. Defaults to 42.
+
+    Returns:
+        Tuple (rho_obs_abs, p_value). rho_obs_abs is |Spearman rho|;
+        p_value is the fraction of permuted |rho| >= observed (two-sided).
+    """
+    rng = np.random.default_rng(seed)
+    arr_A = np.asarray(vA, dtype=float)
+    arr_B = np.asarray(vB, dtype=float)
+    rho_obs, _ = spearmanr(arr_A, arr_B)
+    rho_obs_abs = abs(float(rho_obs))
+    count = sum(
+        abs(float(spearmanr(rng.permutation(arr_A), arr_B).statistic)) >= rho_obs_abs
+        for _ in range(B)
+    )
+    return rho_obs_abs, float(count / B)
+
+
+def correlation_matrix_with_pvalues(
+    rankings: Dict[tuple[Hashable, Hashable, str], pd.Series],
+    metric_cols: List[str],
+    B: int = 5000,
+    seed: int = 42,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Compute absolute Spearman correlation and permutation p-value matrices.
+    Assembles the same pooled (method, D, f) rank vectors as
+    correlation_matrix_from_rankings and applies permtest_rho on each
+    off-diagonal pair. Each pair uses a distinct random seed for independence.
+
+    Args:
+        rankings: Dict produced by build_rankings.
+        metric_cols: Metric column names that define the matrix axes.
+        B: Permutation replicates per pair. Defaults to 5000.
+        seed: Base random seed; pair i uses seed + i. Defaults to 42.
+
+    Returns:
+        Tuple (C, P) where C is |rho| and P is the permutation p-value
+        matrix, both as DataFrames indexed by metric_cols.
+        Diagonal entries: C = 1.0, P = 0.0.
+    """
+    C = pd.DataFrame(np.nan, index=metric_cols, columns=metric_cols)
+    P = pd.DataFrame(np.nan, index=metric_cols, columns=metric_cols)
+    pair_idx = 0
+    for mA in metric_cols:
+        for mB in metric_cols:
+            if mA == mB:
+                C.loc[mA, mB] = 1.0
+                P.loc[mA, mB] = 0.0
+                continue
+            vA: List[float] = []
+            vB: List[float] = []
+            for (D, f, met), ranks in rankings.items():
+                if met != mA:
+                    continue
+                ranks_B = rankings.get((D, f, mB))
+                if ranks_B is None:
+                    continue
+                common = ranks.index.intersection(ranks_B.index)
+                for m in common:
+                    a = ranks.loc[m]
+                    b = ranks_B.loc[m]
+                    a = (
+                        float(np.asarray(a).mean())
+                        if hasattr(a, "__len__")
+                        else float(a)
+                    )
+                    b = (
+                        float(np.asarray(b).mean())
+                        if hasattr(b, "__len__")
+                        else float(b)
+                    )
+                    vA.append(a)
+                    vB.append(b)
+            if len(vA) < 3 or len(set(vA)) < 2 or len(set(vB)) < 2:
+                continue
+            rho_abs, pval = permtest_rho(vA, vB, B=B, seed=seed + pair_idx)
+            C.loc[mA, mB] = rho_abs
+            P.loc[mA, mB] = pval
+            pair_idx += 1
+    return C, P

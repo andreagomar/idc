@@ -93,7 +93,9 @@ def test_completeness_output_shape(phi, x, x_baseline, linear_predict_fn):
     Verify that completeness returns an array of shape (N,) where N is the number
     of instances.
     """
-    assert completeness(phi, x, linear_predict_fn, x_baseline).shape == (8,)
+    model_pred_x = linear_predict_fn(x)
+    baseline_pred = float(linear_predict_fn(x_baseline.reshape(1, -1))[0])
+    assert completeness(phi, model_pred_x, baseline_pred).shape == (8,)
 
 
 def test_completeness_is_nonnegative(phi, x, x_baseline, linear_predict_fn):
@@ -101,7 +103,9 @@ def test_completeness_is_nonnegative(phi, x, x_baseline, linear_predict_fn):
     Completeness should be non-negative since it's a measure of how much attribution
     explains the model's output.
     """
-    result = completeness(phi, x, linear_predict_fn, x_baseline)
+    model_pred_x = linear_predict_fn(x)
+    baseline_pred = float(linear_predict_fn(x_baseline.reshape(1, -1))[0])
+    result = completeness(phi, model_pred_x, baseline_pred)
     assert np.all(result >= 0)
 
 
@@ -112,7 +116,9 @@ def test_completeness_zero_for_perfect_attribution(x, x_baseline, linear_predict
     """
     # f(X) = sum(X), baseline = 0 -> perfect attr is phi = X
     # sum(phi) = sum(x) = f(x) - f(0) exactly
-    result = completeness(x.copy(), x, linear_predict_fn, x_baseline)
+    model_pred_x = linear_predict_fn(x)
+    baseline_pred = float(linear_predict_fn(x_baseline.reshape(1, -1))[0])
+    result = completeness(x.copy(), model_pred_x, baseline_pred)
     np.testing.assert_allclose(result, 0.0, atol=1e-5)
 
 

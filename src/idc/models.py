@@ -11,6 +11,7 @@ the attribution and metric functions in this package.
 """
 
 import random
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Type
 
@@ -274,3 +275,105 @@ def predict_xgb_margin(model: xgb.XGBClassifier, X: np.ndarray) -> np.ndarray:
         float32 ndarray of shape (N,) with log-odds margin values.
     """
     return model.predict(X, output_margin=True)
+
+
+def predict_classification_class(
+    model: nn.Module, X: np.ndarray, device: str = "cpu"
+) -> np.ndarray:
+    """
+    Return integer class indices (argmax) for a classification MLP.
+    Completes the ``predict_*`` family alongside :func:`predict_classification_proba`
+    and :func:`predict_classification_logit`.  The returned array has dtype
+    ``np.intp`` and is directly compatible with
+    :func:`idc.metrics.causality.decision_flip`, which requires integer labels.
+
+    Args:
+        model: Trained MLP instance with out_dim equal to the number of classes.
+        X: Input array of shape (N, d), will be cast to float32.
+        device: PyTorch device string. Defaults to ``'cpu'``.
+
+    Returns:
+        int64 ndarray of shape (N,) with the predicted class index per instance.
+    """
+    return predict_classification_proba(model, X, device).argmax(axis=1).astype(np.intp)
+
+
+@dataclass
+class ModelPredictor:
+    """
+    Typed prediction facade for an evaluation-mode MLP.
+
+    Bundles a trained model with its device and exposes typed predict methods,
+    eliminating the need to write ad-hoc lambda adapters at every call site.
+    Each method runs under ``torch.no_grad()`` and returns a NumPy array.
+
+    Bound methods (e.g. ``predictor.proba``) are directly passable as
+    callables to SHAP ``KernelExplainer``, LIME, and the metric functions in
+    this package, because a bound method is itself callable.
+
+    Attributes:
+        model: Trained MLP instance (any ``nn.Module``).
+        device: PyTorch device string.  Defaults to ``'cpu'``.
+
+    Example::
+
+        predictor = ModelPredictor(clf_model, device="cpu")
+
+        # Pass as callable to KernelSHAP (same as predict_fn_mlp_clf closure)
+        phi = attribute_kernelshap(predictor.proba, X_sample, X_train)
+
+        # Pass as callable to decision_flip (integer labels required)
+        dfs = decision_flip(phi, X_sample, predictor.class_labels, baseline)
+    """
+
+    model: nn.Module
+    device: str = "cpu"
+
+    def __post_init__(self) -> None:
+        self.model.eval()
+
+    # ── private helper ────────────────────────────────────────────────
+
+    def _to_tensor(self, X: np.ndarray) -> torch.Tensor:
+        return torch.tensor(X, dtype=torch.float32).to(self.device)
+
+    # ── public predict methods ────────────────────────────────────────
+
+    def regression(self, X: np.ndarray) -> np.ndarray:
+        """
+        Raw scalar outputs, shape (N,).  Use for regression MLPs (out_dim=1).
+        Equivalent to :func:`predict_regression`.
+        """
+        with torch.no_grad():
+            out = self.model(self._to_tensor(X))
+        arr = out.cpu().numpy()
+        return arr.squeeze(-1) if arr.ndim > 1 else arr
+
+    def proba(self, X: np.ndarray) -> np.ndarray:
+        """
+        Softmax class probabilities, shape (N, C).  Use for classification MLPs.
+        Equivalent to :func:`predict_classification_proba`.
+        Pass as ``predict_fn`` to KernelSHAP / LIME for classification tasks.
+        """
+        with torch.no_grad():
+            logits = self.model(self._to_tensor(X))
+            return torch.softmax(logits, dim=-1).cpu().numpy()
+
+    def logit(self, X: np.ndarray) -> np.ndarray:
+        """
+        Class-1 logit, shape (N,).  Same output space used by gradient methods
+        (IG, SG, DL) on the D2 MLP — keeps all attributors aligned.
+        Equivalent to :func:`predict_classification_logit`.
+        """
+        with torch.no_grad():
+            logits = self.model(self._to_tensor(X))
+        return logits.cpu().numpy()[:, 1]
+
+    def class_labels(self, X: np.ndarray) -> np.ndarray:
+        """
+        Argmax class index as ``np.intp``, shape (N,).
+        Compatible with :func:`idc.metrics.causality.decision_flip`, which
+        requires integer class labels rather than probabilities or logits.
+        Equivalent to :func:`predict_classification_class`.
+        """
+        return self.proba(X).argmax(axis=1).astype(np.intp)

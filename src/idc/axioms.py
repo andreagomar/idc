@@ -23,6 +23,8 @@ from typing import Hashable
 import numpy as np
 import pandas as pd
 
+from idc.config import HIGHER_BETTER, LOWER_BETTER
+
 
 def compute_aopc_adjusted(df: pd.DataFrame, rnd_key: str = "RND") -> pd.DataFrame:
     """
@@ -79,8 +81,6 @@ def metric_is_informative(
         otherwise one of ``'collapsed'``, ``'no_spread'``, or ``'rnd_leads'``.
     """
     eps = th.get("informative_eps", 0.01)
-    higher_better = {"AOPC_adj", "AOPC_mean", "SENS_mean", "STAB_mean", "GINI_mean"}
-    lower_better = {"INFD_mean", "LIPS_mean", "COMP_mean", "SUFF_mean"}
 
     real = df_group[df_group["method"] != "RND"][metric]
     if real.std() < eps:
@@ -90,9 +90,9 @@ def metric_is_informative(
     rnd_rows = df_group[df_group["method"] == "RND"]
     if len(rnd_rows) > 0:
         rnd_val = rnd_rows[metric].iloc[0]
-        if metric in higher_better and rnd_val >= real.max():
+        if metric in HIGHER_BETTER and rnd_val >= real.max():
             return False, "rnd_leads"
-        if metric in lower_better and rnd_val <= real.min():
+        if metric in LOWER_BETTER and rnd_val <= real.min():
             return False, "rnd_leads"
     return True, "ok"
 

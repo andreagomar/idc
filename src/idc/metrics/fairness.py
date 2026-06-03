@@ -61,6 +61,11 @@ def gini_group_fairness(
         Returns (nan, nan) when no attribute produces at least two groups
         with more than one instance each.
     """
+    if sens_sample.ndim != 2:
+        raise ValueError(
+            f"sens_sample must be 2-D (N, A); got shape {sens_sample.shape}. "
+            "Pass a column vector, e.g. df[['gender']].values instead of df['gender'].values."
+        )
     if attr_names is None:
         attr_names = [f"attr_{i}" for i in range(sens_sample.shape[1])]
 
@@ -82,7 +87,7 @@ def gini_group_fairness(
             # Equity: W1 from group distribution to point mass at global mean
             #         = mean absolute deviation from the global mean
             eqt_groups.append(float(np.mean(np.abs(g_vals - global_mean))))
-        if len(eql_groups) >= 1:
+        if len(eql_groups) >= 2:
             eql_per_attr.append(max(eql_groups))
             eqt_per_attr.append(max(eqt_groups))
 

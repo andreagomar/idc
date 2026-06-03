@@ -24,7 +24,10 @@ Both metrics are classification-only — there is no natural decision boundary
 in regression tasks.
 """
 
+from typing import Any, Callable
+
 import numpy as np
+from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 from scipy.stats import spearmanr
 
 
@@ -68,15 +71,33 @@ def counterfactual_attribution_agreement(
     N = len(X_sample)
     scores = np.full(N, np.nan, dtype=np.float32)
 
+    # Build one KDTree per unique predicted class in the reference pool.
+    # Each tree is constructed once and queried up to N times, amortising
+    # the O(M·d) cost that the previous per-instance L2 sweep paid N times.
+    unique_classes: list[int] = sorted({int(c) for c in pred_reference})
+    trees: dict[int, Any] = {}  # cKDTree; Any because scipy has no stubs
+    tree_rows: dict[int, np.ndarray] = {}
+    for c in unique_classes:
+        idx = np.where(pred_reference == c)[0]
+        trees[int(c)] = cKDTree(X_reference[idx])
+        tree_rows[int(c)] = idx
+
     for i in range(N):
-        mask = pred_reference != pred_sample[i]
-        if not mask.any():
+        c_i = int(pred_sample[i])
+        # Find the nearest opposite-class instance across all opposite trees.
+        best_dist: float = np.inf
+        best_cf: np.ndarray | None = None
+        for c_opp, tree in trees.items():
+            if c_opp == c_i:
+                continue
+            dist, loc_idx = tree.query(X_sample[i], k=1)
+            if dist < best_dist:
+                best_dist = dist
+                best_cf = X_reference[tree_rows[c_opp][loc_idx]]
+
+        if best_cf is None:
             continue
-        X_opp = X_reference[mask]
-        # Vectorised squared L2 distance to all opposite-class instances
-        dists = np.sum((X_opp - X_sample[i]) ** 2, axis=1)
-        x_cf = X_opp[np.argmin(dists)]
-        delta = np.abs(x_cf - X_sample[i])
+        delta = np.abs(best_cf - X_sample[i])
         # Skip when counterfactual is identical or attribution is constant
         if delta.std() < 1e-10 or np.abs(phi[i]).std() < 1e-10:
             continue
@@ -90,7 +111,7 @@ def counterfactual_attribution_agreement(
 def decision_flip(
     phi: np.ndarray,
     X: np.ndarray,
-    predict_class_fn: callable,
+    predict_class_fn: Callable[..., Any],
     baseline: np.ndarray,
     max_features: int | None = None,
 ) -> np.ndarray:
@@ -291,21 +312,24 @@ def decision_flip(
     scores = np.zeros(N, dtype=np.float32)
 
     for i in range(N):
-        x_i = X[i].copy()
-
-        # Build max_k masked variants incrementally.
-        # masked_batch[k] = x_i with the top-(k+1) features replaced.
-        # Row 0 of the full batch is the unmasked original (for orig class).
-        full_batch = np.tile(x_i, (max_k + 1, 1))  # (max_k+1, d)
+        # Build max_k masked variants: row k+1 = x_i with top-(k+1) features
+        # replaced by baseline.  Row 0 is the unmasked original.
+        full_batch = np.tile(X[i], (max_k + 1, 1))  # (max_k+1, d)
+        top_k = rank_order[i, :max_k]  # feature indices, priority order
         for k in range(max_k):
-            # Carry forward the previous masking, add one more feature
-            if k > 0:
-                full_batch[k + 1] = full_batch[k].copy()
-            feat_idx = rank_order[i, k]
-            full_batch[k + 1, feat_idx] = baseline[feat_idx]
+            # Apply the cumulative mask for this row directly from the tile copy
+            # of x_i — no need to carry forward from the previous row.
+            full_batch[k + 1, top_k[: k + 1]] = baseline[top_k[: k + 1]]
 
         # Single forward pass: row 0 = original, rows 1..max_k = masked
         preds = predict_class_fn(full_batch)  # (max_k+1,)
+        if i == 0 and not isinstance(preds[0], (int, np.integer)):
+            raise TypeError(
+                f"predict_class_fn must return integer class labels "
+                f"(got {type(preds[0]).__name__}). "
+                "If it returns probabilities or logits, wrap it: "
+                "lambda X: predict_fn(X).argmax(axis=1)"
+            )
         orig_class = int(preds[0])
 
         # First removal step at which the class changes (1-indexed)

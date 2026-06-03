@@ -13,7 +13,7 @@ from typing import Dict, Hashable, List, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
+from scipy.stats import rankdata, spearmanr
 from sklearn.feature_selection import mutual_info_regression
 
 
@@ -190,15 +190,30 @@ def permtest_rho(
         p_value is the fraction of permuted |rho| >= observed (two-sided).
     """
     rng = np.random.default_rng(seed)
-    arr_A = np.asarray(vA, dtype=float)
-    arr_B = np.asarray(vB, dtype=float)
-    rho_obs, _ = spearmanr(arr_A, arr_B)
-    rho_obs_abs = abs(float(rho_obs))
-    count = sum(
-        abs(float(spearmanr(rng.permutation(arr_A), arr_B).statistic)) >= rho_obs_abs
-        for _ in range(B)
-    )
-    return rho_obs_abs, float(count / B)
+    n = len(vA)
+
+    # Pre-rank both arrays once.  Spearman rho = Pearson rho on ranks, so
+    # we can avoid calling spearmanr (which re-ranks arr_B on every iteration)
+    # by pre-computing ranks and using a single matmul for all B replicates.
+    ra = rankdata(np.asarray(vA, dtype=float))  # (n,)
+    rb = rankdata(np.asarray(vB, dtype=float))  # (n,)
+    ra_c = ra - ra.mean()
+    rb_c = rb - rb.mean()
+    denom = np.sqrt(np.dot(ra_c, ra_c) * np.dot(rb_c, rb_c))
+    if denom < 1e-15:  # one array is constant — rho undefined
+        return 0.0, 1.0
+
+    rho_obs_abs = abs(float(np.dot(ra_c, rb_c) / denom))
+
+    # Generate all B permutations of ra in one call, then compute all B
+    # Pearson correlations via a single (B, n) @ (n,) matmul.
+    # rng.permuted permutes each row of the (B, n) matrix independently,
+    # producing the same sequence of permutations as B calls to rng.permutation.
+    perm_A = rng.permuted(np.broadcast_to(ra, (B, n)).copy(), axis=1)  # (B, n)
+    # Permutations preserve mean and std of ra, so we subtract the same scalar.
+    perm_A_c = perm_A - ra.mean()  # (B, n)
+    all_rho_abs = np.abs(perm_A_c @ rb_c) / denom  # (B,)
+    return rho_obs_abs, float(np.sum(all_rho_abs >= rho_obs_abs) / B)
 
 
 def correlation_matrix_with_pvalues(
@@ -226,7 +241,7 @@ def correlation_matrix_with_pvalues(
     """
     C = pd.DataFrame(np.nan, index=metric_cols, columns=metric_cols)
     P = pd.DataFrame(np.nan, index=metric_cols, columns=metric_cols)
-    pair_idx = 0
+    n = len(metric_cols)
     for mA in metric_cols:
         for mB in metric_cols:
             if mA == mB:
@@ -259,8 +274,10 @@ def correlation_matrix_with_pvalues(
                     vB.append(b)
             if len(vA) < 3 or len(set(vA)) < 2 or len(set(vB)) < 2:
                 continue
-            rho_abs, pval = permtest_rho(vA, vB, B=B, seed=seed + pair_idx)
+            # Seed derived from the canonical position of (mA, mB) in the
+            # metric_cols grid — independent of how many pairs have data.
+            pair_seed = seed + metric_cols.index(mA) * n + metric_cols.index(mB)
+            rho_abs, pval = permtest_rho(vA, vB, B=B, seed=pair_seed)
             C.loc[mA, mB] = rho_abs
             P.loc[mA, mB] = pval
-            pair_idx += 1
     return C, P

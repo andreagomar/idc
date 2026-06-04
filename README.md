@@ -11,15 +11,15 @@
 
 ## Project Goal
 
-**IDC** (Informativeness, Dissociability, Coverage) is an axiom-based framework that answers: *which combination of XAI metrics is essential and non-redundant?*
+**IDC** (Independence, Dissociability, Coverage) is an axiom-based framework that answers: *which combination of XAI evaluation metrics is necessary, non-redundant, and sufficient?*
 
-Given a set of attribution methods (IG, SmoothGrad, DeepLIFT, LIME, KernelSHAP, TreeSHAP) evaluated over multiple metrics, IDC constructs a **minimal metric suite** that:
+Given a set of attribution methods evaluated over a repertoire of metrics, IDC constructs a **minimal metric suite** that satisfies three formal requirements:
 
-- **Informs**: each metric carries meaningful signal beyond a random baseline.
-- **Dissociates**: selected metric pairs disagree enough to be non-redundant.
-- **Covers**: the suite collectively covers the target XAI property families.
+- **Independence**: each metric carries distinctive signal not replicated by any other metric in the suite.
+- **Dissociability**: selected metric pairs disagree enough on method rankings to be considered non-redundant.
+- **Coverage**: the suite collectively covers all target XAI property families; adding a metric that covers no new property is disallowed.
 
-Evaluated on two datasets (D1: California Housing, D2: Adult Census Income) across three model seeds.
+The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP ×2 with different seeds, XGBoost ×1), using seven attribution methods and eleven evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
 
 ---
 
@@ -32,12 +32,14 @@ idc/
 │   ├── data.py           # Dataset loaders (D1, D2)
 │   ├── models.py         # MLP architectures + loading utilities
 │   ├── xplainers.py      # Attribution method wrappers
-│   ├── axioms.py         # Informativeness, independence, dissociability
-│   ├── suite.py          # Greedy minimal suite selection
+│   ├── axioms.py         # Informativeness, independence, dissociability, coverage
+│   ├── suite.py          # Greedy minimal metric suite selection
 │   └── metrics/
 │       ├── fidelity.py   # AOPC, Infidelity, Completeness
 │       ├── robustness.py # Sensitivity-N, Local Lipschitz, Stability Rank
 │       ├── sparsity.py   # Gini index, Sufficiency
+│       ├── causality.py  # Counterfactual Attribution Agreement (CAA)
+│       ├── fairness.py   # Group fairness metrics (EQL, EQT)
 │       └── pairwise.py   # Rank disagreement, Mutual information
 ├── tests/                # pytest unit tests
 ├── xperiment/            # Jupyter notebooks (full pipeline)
@@ -57,29 +59,109 @@ idc/
 
 ## Experiment Pipeline
 
-Each notebook corresponds to a phase of the evaluation pipeline:
-
 | Notebook | Phase | Description |
 | :--- | :--- | :--- |
-| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP ×2, XGBoost ×1); verify functional equivalence; serialize weights and splits. |
-| `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, and RND baseline. |
-| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Gini, and Sufficiency. |
-| `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method. |
-| `05_meta_evaluation.ipynb` | Meta-evaluation | Metric correlations, suite health checks, 3-case method ranking. |
-| `06_sensitivity.ipynb` | Sensitivity | Parameter sweeps (λ_D, λ_I, τ), bootstrap stability, grid search. |
-| `99_quantus_validation_layer.ipynb` | Validation | Cross-validate results against the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library. |
+| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP ×2, XGBoost ×1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
+| `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, TreeSHAP, and random baseline (RND) over N=150 sampled instances. |
+| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Sufficiency, CAA, EQL, EQT; pairwise Rank-Disagreement and Mutual Information. |
+| `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method; greedily select minimal method suite per context. |
+| `05_meta_evaluation.ipynb` | Meta-evaluation | Apply IDC framework to metrics-as-subjects: identify redundant metrics, prove naive fidelity-only suite fails coverage, derive the minimal metric suite. |
+| `06_sensitivity.ipynb` | Sensitivity | Parameter sweeps (λ_D, λ_I, τ_health), 2D grid search, bootstrap stability (B=500). |
+| `99_quantus_validation_layer.ipynb` | Validation | Cross-validate findings against the Quantus library; document degeneracy failures on tabular regression; confirm redundancy cluster structure across toolkits. |
 
 ---
 
 ## XAI Properties Measured
 
-| ID | Property | Metrics |
+| Code | Property | Metrics |
 | :--- | :--- | :--- |
-| FF | Functional Fidelity | AOPC, Infidelity |
-| CA | Class Alignment | AOPC |
-| PM | Post-hoc Minimality | Gini, Sufficiency |
+| FF | Functional Fidelity | AOPC, Infidelity, Completeness |
 | CL | Completeness | Completeness |
-| RB | Robustness | Sensitivity-N, Lipschitz, Stability Rank |
+| RB | Robustness | Sensitivity-N, Local Lipschitz, Stability Rank |
+| PM | Parsimony | Gini index, Sufficiency |
+| CA | Causality / Counterfactuals | Counterfactual Attribution Agreement (CAA) |
+| FA | Fairness | Group equality (EQL), Group equity (EQT) |
+
+Open gaps (no implemented metric): Coherence (CC), Comprehensibility (CR), Transparency (TR), Contrastivity (CT).
+
+---
+
+## Key Findings
+
+### 1. Metric redundancy is structural
+
+Only 1 of 11 metrics (LIPS) has an independence score above 0.5. Most redundant pairs:
+
+| Pair | \|ρ\| Spearman | Notes |
+| :--- | :--- | :--- |
+| CAA – GINI | 0.949 | Parsimony and causal alignment co-occur empirically |
+| AOPC – EQT | 0.913 | Faithfulness and fairness rank methods identically |
+| COMP – INFD | 0.906 | Two faithfulness metrics, different formulas |
+| EQL – EQT | 0.890 | Two fairness metrics |
+
+This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = −1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
+
+### 2. More metrics ≠ more coverage
+
+The naive suite `{AOPC, INFD, COMP}` — three fidelity metrics — covers only **FF** and **CL** (0.33 coverage score). It leaves CA, FA, PM, and RB entirely unmeasured. This failure is structural: no threshold or weighting change can make a fidelity-only suite cover non-fidelity properties.
+
+### 3. Minimal valid metric suite: `{CAA, COMP, EQL, GINI, LIPS}`
+
+Five metrics achieving full coverage of all six measurable properties:
+
+| Metric | Property |
+| :--- | :--- |
+| COMP | FF + CL |
+| LIPS | RB |
+| GINI | PM |
+| EQL | FA |
+| CAA | CA |
+
+**Stability:** The core trio `{CAA, COMP, GINI}` appears in 100% of 500 bootstrap replicas. The full suite appears in 45% of replicas; all 500 achieve full coverage (Cov = 1.0). The suite is invariant to λ_D across the entire tested range and to λ_I ≥ 0.25.
+
+### 4. Standard toolkits fail on tabular regression
+
+Four of seven Quantus metrics are degenerate on tabular regression data:
+
+| Metric | Failure |
+| :--- | :--- |
+| PixelFlipping | Constant = 1.0; MLP is sensitive to all features |
+| MonotonicityCorrelation | 100% NaN; softmax collapses scalar output to 1.0 |
+| EffectiveComplexity | Saturates at d=8; all features exceed threshold |
+| Infidelity | IMAGE-only API; hardcoded 2D spatial logic |
+
+### 5. Method suite: context-dependent selection is necessary
+
+Full axiom coverage is achieved in **4 of 6 contexts**. No single fixed method suite works universally:
+
+| Context | Minimal suite | Families covered | Full coverage |
+| :--- | :--- | :--- | :--- |
+| D1 · f1 (MLP) | DL + LIME | Fidelity, Robustness, Sparsity | Yes |
+| D1 · f2 (MLP) | KS | Fidelity, Sparsity | No |
+| D1 · f3 (XGBoost) | TS | Fidelity, Robustness | Yes |
+| D2 · f1 (MLP) | LIME | Robustness, Sparsity | Yes |
+| D2 · f2 (MLP) | KS + LIME | Robustness, Sparsity | Yes |
+| D2 · f3 (XGBoost) | TS | Fidelity, Robustness | No |
+
+**Method ranking** (averaged over all applicable contexts):
+
+| Method | Ind\_rate | Dis\_rate | Suite\_rate |
+| :--- | :--- | :--- | :--- |
+| KS (KernelSHAP) | 1.000 | 0.833 | 0.333 |
+| LIME | 0.333 | 1.000 | 0.500 |
+| DL (DeepLIFT) | 0.750 | 0.500 | 0.167 |
+| TS (TreeSHAP) | 0.000 | 1.000 | 0.333 |
+| RND (random) | 0.333 | 1.000 | 0.000 |
+| IG | 0.250 | 0.250 | 0.000 |
+| SG (SmoothGrad) | 0.000 | 0.500 | 0.000 |
+
+LIME is the most versatile method (highest Suite\_rate, Dis\_rate = 1.0). KS is the most independent. TS is the recommended method for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
+
+---
+
+## CAA: Counterfactual Attribution Agreement
+
+A novel metric introduced in this framework. For each instance xᵢ, it finds the nearest real test-set instance with a **different predicted class** (data-anchored counterfactual x\_cf), then computes Spearman(|φᵢ|, |x\_cf − xᵢ|). High CAA means the attribution correctly identifies the features that distinguish the instance from its nearest opposite-class neighbor. This avoids generating synthetic counterfactuals and is guaranteed to be in-distribution.
 
 ---
 
@@ -118,23 +200,27 @@ pre-commit run --all-files
 
 ```python
 from idc.data import load_d1, load_d2
-from idc.models import load_model
-from idc.xplainers import get_xplainer
+from idc.models import load_mlp
+from idc.xplainers import attribute_ig
 from idc.metrics.fidelity import aopc
-from idc.axioms import metric_is_informative
+from idc.metrics.causality import counterfactual_attribution_agreement
+from idc.axioms import metric_is_informative, compute_coverage
 from idc.suite import greedy_minimal_suite
 
 # Load data and model
-X_train, X_test, y_train, y_test = load_d2()
-model = load_model("f1_d2")
+X_train, X_test, y_train, y_test, *_ = load_d2()
+model = load_mlp(...)
 
 # Compute attributions
-ig = get_xplainer("ig", model)
-phi = ig(X_test)
+phi = attribute_ig(model, X_test[:150])
 
-# Check informativeness and build suite
-informative = metric_is_informative(scores, baseline_scores)
-suite = greedy_minimal_suite(metric_scores, families, thresholds)
+# Evaluate a metric
+aopc_scores = aopc(phi, X_test[:150], predict_fn, baseline=X_train.mean(0))
+
+# Check informativeness and build the minimal metric suite
+suite, covered, gaps = greedy_minimal_suite(
+    df_independence, df_pairs, properties_target, healthy_pool
+)
 ```
 
 ---

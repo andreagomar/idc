@@ -12,8 +12,13 @@ import pytest
 
 from idc.axioms import (
     build_informativeness_table,
+    build_metric_score_matrix,
     compute_aopc_adjusted,
     compute_coverage,
+    compute_metric_dissociability_l2,
+    compute_metric_independence_l2,
+    compute_metric_pairwise_dependence,
+    compute_metric_pca,
     dis_matrix,
     is_dissociable,
     is_independent,
@@ -157,7 +162,7 @@ def test_informativeness_table_has_required_columns(df_metrics, th):
 def test_informativeness_table_one_row_per_group_per_metric(df_metrics, th):
     """There should be one row per (D,f) group per metric."""
     tbl = build_informativeness_table(df_metrics, ["AOPC_mean", "GINI_mean"], th)
-    assert len(tbl) == 2  # 1 (D,f) group × 2 metrics
+    assert len(tbl) == 2  # 1 (D,f) group x 2 metrics
 
 
 def test_informativeness_table_skips_absent_columns(df_metrics, th):
@@ -392,3 +397,310 @@ def test_dis_matrix_diagonal_is_zero():
     """
     M, _ = dis_matrix("D1", "f1", _DIS_DF)
     assert np.all(np.diag(M) == 0)
+
+
+# ── Level 2: build_metric_score_matrix ────────────────────────────────
+
+
+def test_build_metric_score_matrix_excludes_rnd(df_metrics):
+    """RND method should be excluded from the score matrix."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    # df_metrics has 4 methods (IG, SG, LIME, RND), so after excluding RND we have 3
+    assert score_matrix.shape[0] == 3
+    assert score_matrix.shape[1] == 3
+
+
+def test_build_metric_score_matrix_standardizes(df_metrics):
+    """Score matrix columns should be standardized (zero mean, unit variance)."""
+    metrics = ["AOPC_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    # After standardization (StandardScaler uses ddof=0), column means should be ~0
+    assert np.allclose(score_matrix.mean(axis=0), 0, atol=1e-10)
+    # StandardScaler uses ddof=0, so std(ddof=0) should be close to 1
+    assert np.allclose(score_matrix.std(axis=0, ddof=0), 1, atol=1e-10)
+
+
+def test_build_metric_score_matrix_returns_metric_names(df_metrics):
+    """Returned metric names should match input."""
+    metrics = ["AOPC_mean", "INFD_mean"]
+    _, returned_metrics = build_metric_score_matrix(df_metrics, metrics)
+    assert returned_metrics == metrics
+
+
+def test_build_metric_score_matrix_edge_case_too_few_obs():
+    """With fewer than 2 non-RND observations, should return empty array."""
+    df = pd.DataFrame(
+        [
+            {"D": "D1", "f": "f1", "method": "RND", "AOPC_mean": 0.1},
+        ]
+    )
+    metrics = ["AOPC_mean"]
+    score_matrix, _ = build_metric_score_matrix(df, metrics)
+    assert score_matrix.shape[0] == 0
+
+
+# ── Level 2: compute_metric_pairwise_dependence ───────────────────────
+
+
+def test_compute_metric_pairwise_dependence_correct_columns(df_metrics):
+    """Result should have all required columns including dissociability."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics)
+    expected_cols = [
+        "metric_A",
+        "metric_B",
+        "spearman_rho",
+        "spearman_pval",
+        "dcor_val",
+        "mi_val",
+        "redundant",
+        "evidence_strength",
+        "dissociable",
+        "mi_below_median",
+    ]
+    assert all(col in df_pairs.columns for col in expected_cols)
+
+
+def test_compute_metric_pairwise_dependence_no_duplicates(df_metrics):
+    """Should have exactly n*(n-1)/2 pairs (i < j)."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics)
+    expected_pairs = len(metrics) * (len(metrics) - 1) // 2
+    assert len(df_pairs) == expected_pairs
+
+
+def test_compute_metric_pairwise_dependence_sorted_by_dcor(df_metrics):
+    """Should be sorted by dcor_val descending."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics)
+    if len(df_pairs) > 1:
+        assert (
+            df_pairs["dcor_val"].iloc[:-1].values
+            >= df_pairs["dcor_val"].iloc[1:].values
+        ).all()
+
+
+def test_compute_metric_pairwise_dependence_edge_case_too_few_obs():
+    """With fewer than 3 observations, should return empty DataFrame with correct columns."""
+    score_matrix = np.array([[1.0, 2.0]])
+    metrics = ["A", "B"]
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics)
+    assert len(df_pairs) == 0
+    assert "redundant" in df_pairs.columns
+    assert "evidence_strength" in df_pairs.columns
+    assert "dissociable" in df_pairs.columns
+    assert "mi_below_median" in df_pairs.columns
+
+
+def test_compute_metric_pairwise_dependence_dissociable_column(df_metrics):
+    """Dissociable column should be True when dcor_val < tau_dis."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics, tau_dis=0.5)
+    assert "dissociable" in df_pairs.columns
+    assert df_pairs["dissociable"].dtype == bool
+
+
+def test_compute_metric_pairwise_dependence_mi_below_median_column(df_metrics):
+    """mi_below_median column should be True when mi_val < median."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_pairs = compute_metric_pairwise_dependence(score_matrix, metrics)
+    assert "mi_below_median" in df_pairs.columns
+    assert df_pairs["mi_below_median"].dtype == bool
+
+
+# ── Level 2: compute_metric_pca ───────────────────────────────────────
+
+
+def test_compute_metric_pca_correct_structure(df_metrics):
+    """PCA result should have all required keys."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean", "SENS_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_pca(score_matrix, metrics)
+    required_keys = [
+        "n_components_threshold",
+        "n_metrics",
+        "collapse_ratio",
+        "explained_variance_ratio",
+        "cumulative_variance",
+        "loadings",
+        "collapse_interpretation",
+    ]
+    assert all(key in result for key in required_keys)
+
+
+def test_compute_metric_pca_collapse_ratio_in_range(df_metrics):
+    """collapse_ratio should be between 0 and 1."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_pca(score_matrix, metrics)
+    assert 0 <= result["collapse_ratio"] <= 1
+
+
+def test_compute_metric_pca_interpretation_valid(df_metrics):
+    """collapse_interpretation should be one of the three predefined strings."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_pca(score_matrix, metrics)
+    assert result["collapse_interpretation"] in [
+        "strong collapse",
+        "moderate collapse",
+        "diverse",
+    ]
+
+
+def test_compute_metric_pca_loadings_shape(df_metrics):
+    """Loadings DataFrame should have shape (n_metrics, n_components)."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_pca(score_matrix, metrics)
+    loadings = result["loadings"]
+    assert loadings.shape[0] == len(metrics)
+    assert loadings.shape[1] <= len(metrics)
+
+
+# ── Level 2: compute_metric_independence_l2 ──────────────────────────
+
+
+def test_compute_metric_independence_l2_correct_columns(df_metrics):
+    """Result should have metric, ind_score, and is_independent columns."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_ind = compute_metric_independence_l2(score_matrix, metrics)
+    assert list(df_ind.columns) == ["metric", "ind_score", "is_independent"]
+
+
+def test_compute_metric_independence_l2_correct_rows(df_metrics):
+    """Result should have one row per metric."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_ind = compute_metric_independence_l2(score_matrix, metrics)
+    assert len(df_ind) == len(metrics)
+
+
+def test_compute_metric_independence_l2_ind_score_in_range(df_metrics):
+    """ind_score should be between 0 and 1 (clamped to handle floating-point errors)."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_ind = compute_metric_independence_l2(score_matrix, metrics)
+    assert (df_ind["ind_score"] >= -1e-10).all()
+    assert (df_ind["ind_score"] <= 1 + 1e-10).all()
+
+
+def test_compute_metric_independence_l2_sorted_by_score(df_metrics):
+    """Result should be sorted by ind_score descending."""
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    df_ind = compute_metric_independence_l2(score_matrix, metrics)
+    if len(df_ind) > 1:
+        assert (
+            df_ind["ind_score"].iloc[:-1].values >= df_ind["ind_score"].iloc[1:].values
+        ).all()
+
+
+def test_compute_metric_independence_l2_edge_case_too_few_obs():
+    """With fewer than 3 observations, should return empty DataFrame."""
+    score_matrix = np.array([[1.0, 2.0]])
+    metrics = ["A", "B"]
+    df_ind = compute_metric_independence_l2(score_matrix, metrics)
+    assert len(df_ind) == 0
+    assert list(df_ind.columns) == ["metric", "ind_score", "is_independent"]
+
+
+# ── Level 2: compute_metric_dissociability_l2 ────────────────────────
+
+
+def test_compute_metric_dissociability_l2_correct_structure(df_metrics):
+    """Result should have all required keys."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean", "SENS_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    required_keys = [
+        "pair_table",
+        "dissociability_rate",
+        "dissimilarity",
+    ]
+    assert all(key in result for key in required_keys)
+
+
+def test_compute_metric_dissociability_l2_pair_table_has_dissociable(df_metrics):
+    """pair_table should contain dissociable and mi_below_median columns."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    df_pairs = result["pair_table"]
+    assert "dissociable" in df_pairs.columns
+    assert "mi_below_median" in df_pairs.columns
+
+
+def test_compute_metric_dissociability_l2_rate_in_range(df_metrics):
+    """dissociability_rate should be between 0 and 1 (or NaN)."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    rate = result["dissociability_rate"]
+    if not np.isnan(rate):
+        assert 0 <= rate <= 1
+
+
+def test_compute_metric_dissociability_l2_dissimilarity_structure(df_metrics):
+    """dissimilarity DataFrame should have metric and dissimilarity_score columns."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    df_dissim = result["dissimilarity"]
+    assert list(df_dissim.columns) == ["metric", "dissimilarity_score"]
+    assert len(df_dissim) == len(metrics)
+
+
+def test_compute_metric_dissociability_l2_dissimilarity_range(df_metrics):
+    """dissimilarity_score should be between 0 and 1 (or NaN)."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    df_dissim = result["dissimilarity"]
+    for score in df_dissim["dissimilarity_score"]:
+        if not np.isnan(score):
+            assert 0 <= score <= 1
+
+
+def test_compute_metric_dissociability_l2_tau_dis_parameter(df_metrics):
+    """Different tau_dis values should affect dissociability_rate."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
+    score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
+    result_low = compute_metric_dissociability_l2(score_matrix, metrics, tau_dis=0.3)
+    result_high = compute_metric_dissociability_l2(score_matrix, metrics, tau_dis=0.8)
+    rate_low = result_low["dissociability_rate"]
+    rate_high = result_high["dissociability_rate"]
+    # With lower tau_dis, more pairs should be dissociable (if not NaN)
+    if not np.isnan(rate_low) and not np.isnan(rate_high):
+        assert rate_low >= rate_high
+
+
+def test_compute_metric_dissociability_l2_edge_case_too_few_obs():
+    """With fewer than 3 observations, should return empty structures."""
+    from idc.axioms import compute_metric_dissociability_l2
+
+    score_matrix = np.array([[1.0, 2.0]])
+    metrics = ["A", "B"]
+    result = compute_metric_dissociability_l2(score_matrix, metrics)
+    assert len(result["pair_table"]) == 0
+    assert np.isnan(result["dissociability_rate"])
+    assert len(result["dissimilarity"]) == 0

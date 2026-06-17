@@ -1,0 +1,135 @@
+# There is no license for this code. You can use it for educational purposes.
+# This code is part of the PhD in Artificial Intelligence at UPM.
+# Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
+
+"""
+Informativeness axiom: checking if metrics have meaningful signal.
+A metric is informative when it has sufficient spread and is not dominated
+by the RND (random) baseline.
+"""
+
+from typing import Hashable
+
+import pandas as pd
+
+from idc.config import HIGHER_BETTER, LOWER_BETTER
+
+
+def _check_metric_spread(
+    metric: str, df_group: pd.DataFrame, eps: float
+) -> tuple[bool, str]:
+    """
+    Check if a metric has sufficient spread in non-RND values.
+
+    Args:
+        metric: Metric column name.
+        df_group: DataFrame for a single (D, f) group.
+        eps: Minimum spread threshold.
+
+    Returns:
+        Tuple of (passed, reason). Reason is 'ok', 'collapsed', or 'no_spread'.
+    """
+    real = df_group[df_group["method"] != "RND"][metric]
+    if real.std() < eps:
+        return False, "collapsed"
+    if (real.max() - real.min()) < eps:
+        return False, "no_spread"
+    return True, "ok"
+
+
+def _check_rnd_baseline(metric: str, df_group: pd.DataFrame) -> tuple[bool, str]:
+    """
+    Check if RND baseline is not dominating.
+
+    Args:
+        metric: Metric column name.
+        df_group: DataFrame for a single (D, f) group.
+
+    Returns:
+        Tuple of (passed, reason). Reason is 'ok' or 'rnd_leads'.
+    """
+    rnd_rows = df_group[df_group["method"] == "RND"]
+    if len(rnd_rows) == 0:
+        return True, "ok"
+
+    rnd_val = rnd_rows[metric].iloc[0]
+    real_max = df_group[df_group["method"] != "RND"][metric].max()
+    real_min = df_group[df_group["method"] != "RND"][metric].min()
+
+    if metric in HIGHER_BETTER and rnd_val >= real_max:
+        return False, "rnd_leads"
+    if metric in LOWER_BETTER and rnd_val <= real_min:
+        return False, "rnd_leads"
+    return True, "ok"
+
+
+def metric_is_informative(
+    metric: str,
+    df_group: pd.DataFrame,
+    th: dict[str, float],
+) -> tuple[bool, str]:
+    """
+    Check whether a metric has meaningful signal within a single (D, f) group.
+    A metric is considered degenerate - and therefore non-informative - under
+    any of three conditions:
+
+    - ``'collapsed'``  : std of non-RND values < ``informative_eps``.
+    - ``'no_spread'``  : max - min of non-RND values < ``informative_eps``.
+    - ``'rnd_leads'``  : the RND value is as good or better than all real
+                         methods (direction depends on whether the metric is
+                         higher-better or lower-better).
+
+    Args:
+        metric: Name of the metric column to evaluate.
+        df_group: Subset of the metrics DataFrame for a single (D, f) context.
+            Must contain a ``method`` column and the column named by metric.
+        th: Thresholds dictionary. Must contain the key ``informative_eps``
+            (minimum spread considered non-degenerate).
+
+    Returns:
+        Tuple of (is_informative, reason). ``is_informative`` is True when the
+        metric passes all three checks. ``reason`` is ``'ok'`` when informative,
+        otherwise one of ``'collapsed'``, ``'no_spread'``, or ``'rnd_leads'``.
+    """
+    eps = th.get("informative_eps", 0.01)
+
+    ok, reason = _check_metric_spread(metric, df_group, eps)
+    if not ok:
+        return False, reason
+
+    return _check_rnd_baseline(metric, df_group)
+
+
+def build_informativeness_table(
+    df: pd.DataFrame,
+    metrics: list[str],
+    th: dict[str, float],
+) -> pd.DataFrame:
+    """
+    Build a per-(D, f, metric) informativeness summary table.
+    Iterates over every (D, f) group in df and calls
+    :func:`metric_is_informative` for each metric in metrics, collecting the
+    results into a flat DataFrame.
+
+    Args:
+        df: Full metrics DataFrame with columns ``D``, ``f``, ``method``,
+            and one column per metric listed in metrics.
+        metrics: List of metric column names to evaluate.
+        th: Thresholds dictionary forwarded to :func:`metric_is_informative`.
+            Must contain the key ``informative_eps``.
+
+    Returns:
+        DataFrame with columns ``[D, f, metric, informative, reason]``,
+        one row per (D, f) group and metric. Metrics absent from a group's
+        columns are silently skipped.
+    """
+    rows: list[dict[str, Hashable | bool]] = []
+    for (D, f), grp in df.groupby(["D", "f"]):
+        for metric in metrics:
+            if metric not in grp.columns:
+                continue
+            ok, reason = metric_is_informative(metric, grp, th)
+            rows.append(
+                {"D": D, "f": f, "metric": metric, "informative": ok, "reason": reason}
+            )
+    return pd.DataFrame(rows)

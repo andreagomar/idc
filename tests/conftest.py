@@ -19,13 +19,13 @@ def rng():
 
 @pytest.fixture
 def phi(rng):
-    """Attribution matrix: 8 instances × 6 features (float32)."""
+    """Attribution matrix: 8 instances x 6 features (float32)."""
     return rng.standard_normal((8, 6)).astype(np.float32)
 
 
 @pytest.fixture
 def x(rng):
-    """Input matrix: 8 instances × 6 features (float32, scale 0.5)."""
+    """Input matrix: 8 instances x 6 features (float32, scale 0.5)."""
     return (rng.standard_normal((8, 6)) * 0.5).astype(np.float32)
 
 
@@ -43,7 +43,7 @@ def linear_predict_fn():
 
 @pytest.fixture
 def df_metrics():
-    """Tiny (D1, f1) × {IG, SG, LIME, RND} metrics DataFrame.
+    """Tiny (D1, f1) x {IG, SG, LIME, RND} metrics DataFrame.
     Values are hand-crafted so that IG is clearly best, RND is clearly worst,
     and the group has sufficient spread to be informative.
     """

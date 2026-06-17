@@ -33,7 +33,7 @@ def test_nan_when_only_one_group_qualifies():
     """
     With a majority group (10 instances, qualifies) and a minority group (1 instance,
     dropped), eql_groups has only 1 entry.  The >= 2 guard means the attribute does
-    not contribute → (nan, nan).
+    not contribute -> (nan, nan).
     """
     rng = np.random.default_rng(1)
     gini = rng.uniform(0, 1, 11).astype(np.float32)

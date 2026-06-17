@@ -3,11 +3,9 @@
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
 """
-Metric suite evaluation and selection utilities.
-Provides functions to evaluate a fixed set of metrics against the
-Independence (Ind) and Dissociability (Dis) criteria, and a greedy
-algorithm that constructs the minimal metric suite maximising property
-coverage while preferring independent and mutually dissociable metrics.
+Greedy metric suite selection algorithm.
+Constructs minimal metric suites that maximize property coverage while
+preferring independent and mutually dissociable metrics.
 """
 
 import itertools
@@ -17,48 +15,91 @@ import numpy as np
 import pandas as pd
 
 
-def coverage(suite: set[str], metric_to_props: dict[str, set[str]]) -> set[str]:
+def _build_pair_lookup(df_pairs: pd.DataFrame) -> dict[tuple[str, str], float]:
     """
-    Compute the union of XAI properties covered by all metrics in the suite.
+    Build lookup dict for metric pair correlations.
 
     Args:
-        suite: Set of metric column names (e.g. ``{'COMP_mean', 'GINI_mean'}``).
-        metric_to_props: Dict mapping each metric name to the set of property
-            codes it measures (see ``METRIC_TO_PROPS`` in :mod:`idc.config`).
+        df_pairs: DataFrame with columns mA, mB, abs_rho.
 
     Returns:
-        Set of property codes covered by at least one metric in suite.
-        Returns an empty set when suite is empty or no metric maps to any
-        property.
+        Dict mapping (mA, mB) and (mB, mA) to abs_rho values.
     """
-    covered: set[str] = set()
-    for m in suite:
-        covered |= metric_to_props.get(m, set())
-    return covered
+    lookup: dict[tuple[str, str], float] = {}
+    for _, r in df_pairs.iterrows():
+        lookup[(str(r["mA"]), str(r["mB"]))] = float(r["abs_rho"])
+        lookup[(str(r["mB"]), str(r["mA"]))] = float(r["abs_rho"])
+    return lookup
 
 
-def coverage_score(
+def _build_independence_lookup(df_ind: pd.DataFrame) -> dict[str, float]:
+    """
+    Build lookup dict for metric independence scores.
+
+    Args:
+        df_ind: DataFrame with columns metric, Ind_score.
+
+    Returns:
+        Dict mapping metric name to Ind_score.
+    """
+    return dict(zip(df_ind["metric"], df_ind["Ind_score"].astype(float)))
+
+
+def _compute_dissociability_with_suite(
+    metric: str,
     suite: set[str],
-    metric_to_props: dict[str, set[str]],
-    properties_measured: set[str],
+    pair_lookup: dict[tuple[str, str], float],
 ) -> float:
     """
-    Compute the fraction of target properties covered by the suite.
-    Only counts properties that are in properties_measured (i.e. properties
-    that are reachable by any metric). Properties outside that set are ignored.
+    Compute mean dissociability of a metric against the current suite.
 
     Args:
-        suite: Set of metric column names.
-        metric_to_props: Dict mapping each metric name to its property codes.
-        properties_measured: Reference set of measurable property codes.
-            Typically ``PROPERTIES_MEASURED`` from :mod:`idc.config`.
+        metric: Metric to evaluate.
+        suite: Current suite (empty if first step).
+        pair_lookup: Lookup dict for correlations.
 
     Returns:
-        Float in [0, 1]: ``|covered ∩ properties_measured| / |properties_measured|``.
-        Returns 0.0 when properties_measured is empty.
+        Mean dissociability (1 - mean abs_rho) with suite, or 0 if suite empty.
     """
-    cov = coverage(suite, metric_to_props) & properties_measured
-    return len(cov) / len(properties_measured) if properties_measured else 0.0
+    if not suite:
+        return 0.0
+    metric_short = metric.replace("_mean", "")
+    vals = [
+        1.0 - pair_lookup.get((metric_short, s.replace("_mean", "")), 1.0)
+        for s in suite
+    ]
+    return float(np.mean(vals))
+
+
+def _score_candidate(
+    metric: str,
+    new_props: list[str],
+    suite: set[str],
+    ind_lookup: dict[str, float],
+    pair_lookup: dict[tuple[str, str], float],
+    lambda_D: float,
+    lambda_I: float,
+) -> float:
+    """
+    Compute selection score for one candidate metric.
+
+    Args:
+        metric: Metric to score.
+        new_props: New properties this metric would add.
+        suite: Current suite.
+        ind_lookup: Independence score lookup.
+        pair_lookup: Pair correlation lookup.
+        lambda_D: Weight on dissociability term.
+        lambda_I: Weight on independence term.
+
+    Returns:
+        Combined score.
+    """
+    gain = len(new_props)
+    ind = ind_lookup.get(metric, 0.0)
+    dism = _compute_dissociability_with_suite(metric, suite, pair_lookup)
+    score = gain + lambda_D * dism + lambda_I * ind
+    return score
 
 
 def evaluate_suite(
@@ -96,18 +137,13 @@ def evaluate_suite(
 
     short = {m.replace("_mean", "") for m in suite}
 
-    ind_idx: dict[str, float] = dict(
-        zip(df_ind["metric"], df_ind["Ind_score"].astype(float))
-    )
-    ind_mean = float(np.mean([ind_idx.get(m, 0.0) for m in suite]))
+    ind_lookup = _build_independence_lookup(df_ind)
+    ind_mean = float(np.mean([ind_lookup.get(m, 0.0) for m in suite]))
 
     if len(short) < 2:
         dis_rate: Optional[float] = None
     else:
-        pair_lookup: dict[tuple[str, str], float] = {}
-        for _, r in df_pairs.iterrows():
-            pair_lookup[(str(r["mA"]), str(r["mB"]))] = float(r["abs_rho"])
-            pair_lookup[(str(r["mB"]), str(r["mA"]))] = float(r["abs_rho"])
+        pair_lookup = _build_pair_lookup(df_pairs)
         rels = [
             int(pair_lookup.get((a, b), 1.0) < tau_dis)
             for a, b in itertools.combinations(sorted(short), 2)
@@ -185,45 +221,41 @@ def greedy_minimal_suite(
     covered: set[str] = set()
     trace: list[dict[str, object]] = []
 
-    rho_lookup: dict[tuple[str, str], float] = {}
-    for _, r in df_pairs.iterrows():
-        rho_lookup[(str(r["mA"]), str(r["mB"]))] = float(r["abs_rho"])
-        rho_lookup[(str(r["mB"]), str(r["mA"]))] = float(r["abs_rho"])
-
-    ind_lookup: dict[str, float] = dict(
-        zip(df_ind["metric"], df_ind["Ind_score"].astype(float))
-    )
-
-    def _mean_dis(m: str) -> float:
-        if not suite:
-            return 0.0
-        m_s = m.replace("_mean", "")
-        vals = [1.0 - rho_lookup.get((m_s, s.replace("_mean", "")), 1.0) for s in suite]
-        return float(np.mean(vals))
+    pair_lookup = _build_pair_lookup(df_pairs)
+    ind_lookup = _build_independence_lookup(df_ind)
 
     step = 0
     while covered < target_props and available:
         step += 1
         candidates: list[tuple[float, int, float, float, str, list[str]]] = []
+
         for m in sorted(available):
             new_props = (metric_to_props.get(m, set()) - covered) & target_props
             if not new_props:
                 continue
+
             gain = len(new_props)
             ind = ind_lookup.get(m, 0.0)
-            dism = _mean_dis(m)
-            score = gain + lambda_D * dism + lambda_I * ind
+            dism = _compute_dissociability_with_suite(m, suite, pair_lookup)
+            score = _score_candidate(
+                m, list(new_props), suite, ind_lookup, pair_lookup, lambda_D, lambda_I
+            )
+
             candidates.append((score, gain, dism, ind, m, sorted(new_props)))
+
         if not candidates:
             break
+
         candidates.sort(reverse=True)
         score, gain, dism, ind, best, new_props = candidates[0]
+
         if verbose:
             print(
                 f'  step {step}: -> {best.replace("_mean", "")}  '
                 f"(gain={gain}, Dis̄={dism:.2f}, Ind={ind:.2f}, score={score:.2f}, "
                 f"+props={new_props})"
             )
+
         trace.append(
             {
                 "step": step,
@@ -235,6 +267,7 @@ def greedy_minimal_suite(
                 "new_props": ",".join(new_props),
             }
         )
+
         suite.add(best)
         covered |= metric_to_props.get(best, set()) & target_props
         available.remove(best)

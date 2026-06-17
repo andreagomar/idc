@@ -9,8 +9,9 @@ Tests for idc.suite - greedy_minimal_suite convergence and suite scoring.
 import pandas as pd
 import pytest
 
+from idc.axioms.coverage import coverage, coverage_score
+from idc.axioms.greedy import evaluate_suite, greedy_minimal_suite
 from idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
-from idc.suite import coverage, coverage_score, evaluate_suite, greedy_minimal_suite
 
 # ── Helpers ───────────────────────────────────────────────────────────
 

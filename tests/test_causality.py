@@ -48,7 +48,7 @@ def test_caa_all_nan_when_no_opposite_class():
     X_sample = rng.standard_normal((N, d)).astype(np.float32)
     X_ref = rng.standard_normal((M, d)).astype(np.float32)
     pred_sample = np.ones(N, dtype=int)
-    pred_reference = np.ones(M, dtype=int)  # same class as sample → no opposite
+    pred_reference = np.ones(M, dtype=int)  # same class as sample -> no opposite
     scores = counterfactual_attribution_agreement(
         phi, X_sample, X_ref, pred_sample, pred_reference
     )
@@ -84,7 +84,7 @@ def test_caa_nan_when_attribution_constant():
 
 
 def test_caa_values_in_spearman_range():
-    """All non-NaN CAA scores are in [−1, 1]."""
+    """All non-NaN CAA scores are in [-1, 1]."""
     rng = np.random.default_rng(2)
     N, M, d = 10, 30, 8
     phi = rng.standard_normal((N, d)).astype(np.float32)
@@ -130,8 +130,8 @@ def test_dfs_values_in_unit_interval():
 def test_dfs_zero_when_no_flip():
     """DFS = 0 when the baseline keeps every instance in the same class as the original."""
     d, N = 5, 4
-    # All instances: first feature = 1.0 > 0.5 → class 1.
-    # Baseline also 1.0 on all features → masking any feature with 1.0 never changes class.
+    # All instances: first feature = 1.0 > 0.5 -> class 1.
+    # Baseline also 1.0 on all features -> masking any feature with 1.0 never changes class.
     X = np.ones((N, d), dtype=np.float32)
     phi = np.ones((N, d), dtype=np.float32)
     baseline = np.ones(d, dtype=np.float32)  # positive baseline keeps class 1
@@ -143,9 +143,9 @@ def test_dfs_one_when_top_feature_triggers_immediate_flip():
     """
     DFS = 1.0 when the single most-important feature alone flips the decision (k_flip=1).
 
-    Construction: feature 0 drives the class (X[0,0]=1.0 > 0.5 → class 1).
+    Construction: feature 0 drives the class (X[0,0]=1.0 > 0.5 -> class 1).
     phi assigns highest weight to feature 0. Masking feature 0 with baseline=0.0
-    gives X[0,0]=0.0 ≤ 0.5 → class 0.  Score = (d − 1 + 1) / d = 1.0.
+    gives X[0,0]=0.0 ≤ 0.5 -> class 0.  Score = (d - 1 + 1) / d = 1.0.
     """
     d = 4
     X = np.array([[1.0, 0.3, 0.3, 0.3]], dtype=np.float32)

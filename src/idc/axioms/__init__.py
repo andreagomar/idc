@@ -1,0 +1,87 @@
+# There is no license for this code. You can use it for educational purposes.
+# This code is part of the PhD in Artificial Intelligence at UPM.
+# Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
+
+"""
+Axiom-based evaluation functions for XAI attribution methods.
+Implements the four evaluation criteria used in the IDC framework:
+
+- Informativeness : a metric has meaningful signal when it shows
+                    sufficient spread and is not dominated by the RND baseline.
+- Independence    : a method is independent when it outperforms the
+                    75th-percentile threshold on at least N metrics.
+- Dissociability  : for methods, a pair is dissociable when their rank
+                    disagreement is high and/or their mutual information
+                    is below the group median; for metrics, dissociability
+                    is assessed via distance correlation (with Spearman
+                    and MI as supporting evidence).
+- Coverage        : a method covers a property family when it satisfies
+                    a minimum number of that family's metrics; global
+                    coverage requires satisfying enough families.
+- Level-2 metric analysis : build_metric_score_matrix,
+                             compute_metric_pairwise_dependence,
+                             compute_metric_pca,
+                             compute_metric_independence_l2,
+                             compute_metric_dissociability_l2
+"""
+
+# Helpers
+from idc.axioms._helpers import compute_aopc_adjusted
+
+# Coverage
+from idc.axioms.coverage import (
+    compute_coverage,
+    coverage,
+    coverage_score,
+    metric_satisfied,
+)
+
+# Dissociability
+from idc.axioms.dissociability import (
+    compute_metric_dissociability_l2,
+    compute_metric_pairwise_dependence,
+    dis_matrix,
+    is_dissociable,
+)
+
+# Greedy algorithm
+from idc.axioms.greedy import evaluate_suite, greedy_minimal_suite
+
+# Independence
+from idc.axioms.independence import compute_metric_independence_l2, is_independent
+
+# Informativeness
+from idc.axioms.informativeness import (
+    build_informativeness_table,
+    metric_is_informative,
+)
+
+# Shared utilities
+from idc.axioms.shared import build_metric_score_matrix, compute_metric_pca
+
+__all__ = [
+    # Informativeness
+    "build_informativeness_table",
+    "metric_is_informative",
+    # Independence
+    "is_independent",
+    "compute_metric_independence_l2",
+    # Dissociability
+    "is_dissociable",
+    "dis_matrix",
+    "compute_metric_pairwise_dependence",
+    "compute_metric_dissociability_l2",
+    # Coverage
+    "metric_satisfied",
+    "compute_coverage",
+    "coverage",
+    "coverage_score",
+    # Shared
+    "build_metric_score_matrix",
+    "compute_metric_pca",
+    # Greedy
+    "evaluate_suite",
+    "greedy_minimal_suite",
+    # Helpers
+    "compute_aopc_adjusted",
+]

@@ -19,7 +19,7 @@ Given a set of attribution methods evaluated over a repertoire of metrics, IDC c
 - **Dissociability**: selected metric pairs disagree enough on method rankings to be considered non-redundant.
 - **Coverage**: the suite collectively covers all target XAI property families; adding a metric that covers no new property is disallowed.
 
-The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP ×2 with different seeds, XGBoost ×1), using seven attribution methods and eleven evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
+The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP x2 with different seeds, XGBoost x1), using seven attribution methods and eleven evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
 
 ---
 
@@ -61,7 +61,7 @@ idc/
 
 | Notebook | Phase | Description |
 | :--- | :--- | :--- |
-| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP ×2, XGBoost ×1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
+| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP x2, XGBoost x1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
 | `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, TreeSHAP, and random baseline (RND) over N=150 sampled instances. |
 | `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Sufficiency, CAA, EQL, EQT; pairwise Rank-Disagreement and Mutual Information. |
 | `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method; greedily select minimal method suite per context. |
@@ -99,7 +99,7 @@ Only 1 of 11 metrics (LIPS) has an independence score above 0.5. Most redundant 
 | COMP – INFD | 0.906 | Two faithfulness metrics, different formulas |
 | EQL – EQT | 0.890 | Two fairness metrics |
 
-This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = −1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
+This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = -1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
 
 ### 2. More metrics ≠ more coverage
 
@@ -161,7 +161,7 @@ LIME is the most versatile method (highest Suite\_rate, Dis\_rate = 1.0). KS is 
 
 ## CAA: Counterfactual Attribution Agreement
 
-A novel metric introduced in this framework. For each instance xᵢ, it finds the nearest real test-set instance with a **different predicted class** (data-anchored counterfactual x\_cf), then computes Spearman(|φᵢ|, |x\_cf − xᵢ|). High CAA means the attribution correctly identifies the features that distinguish the instance from its nearest opposite-class neighbor. This avoids generating synthetic counterfactuals and is guaranteed to be in-distribution.
+A novel metric introduced in this framework. For each instance xᵢ, it finds the nearest real test-set instance with a **different predicted class** (data-anchored counterfactual x\_cf), then computes Spearman(|φᵢ|, |x\_cf - xᵢ|). High CAA means the attribution correctly identifies the features that distinguish the instance from its nearest opposite-class neighbor. This avoids generating synthetic counterfactuals and is guaranteed to be in-distribution.
 
 ---
 

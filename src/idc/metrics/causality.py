@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 import numpy as np
 from scipy.spatial import cKDTree  # type: ignore[import-untyped]
-from scipy.stats import spearmanr
+from scipy.stats import spearmanr  # type: ignore[import-untyped]
 
 
 def counterfactual_attribution_agreement(
@@ -170,17 +170,17 @@ def decision_flip(
 
     5. **Score**::
 
-           DFS_i = (d − k_flip_i + 1) / d   if flip occurred
+           DFS_i = (d - k_flip_i + 1) / d   if flip occurred
            DFS_i = 0                          otherwise
 
        Equivalently, DFS_i is the *area under the flip curve*: the fraction
        of removal steps k ∈ {1, …, d} for which the class has already
        changed.  This gives:
 
-           k_flip = 1  →  DFS = 1.00  (top feature alone flips decision)
-           k_flip = 2  →  DFS = (d−1)/d
-           k_flip = d  →  DFS = 1/d   (almost all features needed)
-           no flip     →  DFS = 0.00
+           k_flip = 1  ->  DFS = 1.00  (top feature alone flips decision)
+           k_flip = 2  ->  DFS = (d-1)/d
+           k_flip = d  ->  DFS = 1/d   (almost all features needed)
+           no flip     ->  DFS = 0.00
 
     Relation to CAA (the other CA metric in this module)
     -----------------------------------------------------
@@ -196,11 +196,11 @@ def decision_flip(
     opposite-class instances.
 
     The two metrics are complementary:
-    * High CAA + high DFS  → strong CA evidence (attribution aligns with both
+    * High CAA + high DFS  -> strong CA evidence (attribution aligns with both
       observed data counterfactuals and model decision boundaries).
-    * High CAA + low DFS   → attribution matches data structure but the model
+    * High CAA + low DFS   -> attribution matches data structure but the model
       decision boundary is not aligned with the observed feature differences.
-    * Low CAA + high DFS   → model is sensitive to the attributed features but
+    * Low CAA + high DFS   -> model is sensitive to the attributed features but
       those features are not the ones that distinguish real opposite-class
       instances (possible model shortcut / confound).
 
@@ -228,7 +228,7 @@ def decision_flip(
     approximately d/(p+1).  A good attribution should place all p decisive
     features at the top of the ranking, achieving k_flip ≤ p.  Therefore:
 
-        E[DFS | good attribution] ≈ (d − p + 1) / d   (high)
+        E[DFS | good attribution] ≈ (d - p + 1) / d   (high)
         E[DFS | RND attribution]  ≈ (p) / d            (low for p ≪ d)
 
     This natural separation makes DFS informative even without a RND-adjusted
@@ -236,7 +236,7 @@ def decision_flip(
 
     Computational cost
     ------------------
-    O(N × max_k) model evaluations, executed as N batched forward passes of
+    O(N x max_k) model evaluations, executed as N batched forward passes of
     size (max_k + 1, d) each.  For N = 150, d = 95 (D2 in this experiment)
     this is 150 forward passes of 96 rows — negligible for MLP and XGBoost.
 

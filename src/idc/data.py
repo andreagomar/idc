@@ -214,8 +214,7 @@ def preprocess_d2(
         stratify=y_full,
     )
     scaler = StandardScaler().fit(X_tr[:, : len(_ADULT_NUM_COLS)])
-    X_tr = X_tr.copy()
-    X_te = X_te.copy()
+    X_tr, X_te = X_tr.copy(), X_te.copy()
     X_tr[:, : len(_ADULT_NUM_COLS)] = scaler.transform(X_tr[:, : len(_ADULT_NUM_COLS)])
     X_te[:, : len(_ADULT_NUM_COLS)] = scaler.transform(X_te[:, : len(_ADULT_NUM_COLS)])
     X_tr = X_tr.astype(np.float32)

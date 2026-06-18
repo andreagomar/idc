@@ -98,11 +98,13 @@ METRIC_TO_PROPS = {
     "EQL_mean": {"FA"},
     "EQT_mean": {"FA"},
 }
-# REMOVED: "CAA_mean"
-# - CAA (Counterfactual Attribution Agreement): Deprecated, classification-only, D2 only.
-#   CA (CausalAlign) provides regression-compatible causality measurement instead.
-# NOTE: "CC_mean" is computed in NB02 via sanity_check for gradient-based methods (IG/SG/DL).
-#   For LIME/KS/TS it will be NaN (not computable without access to attribution function).
+# REMOVED: "CAA_mean" (Counterfactual Attribution Agreement)
+#   Reason: Deprecated and classification-only (D2 only).
+#   Replacement: CA_mean (CausalAlign) provides regression-compatible causality.
+#
+# NOTE on "CC_mean" (Coherence via Sanity Check):
+#   Computed in NB02 for gradient-based methods only (IG/SG/DL).
+#   For LIME/KS/TS: NaN (requires attribution function access for model randomization).
 
 # All metrics that can be evaluated (used by informativeness axiom validation)
 VALID_METRICS = set(HIGHER_BETTER) | set(LOWER_BETTER) | set(METRIC_TO_PROPS.keys())

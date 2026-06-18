@@ -12,7 +12,7 @@ from typing import Hashable
 
 import pandas as pd
 
-from idc.config import HIGHER_BETTER, LOWER_BETTER
+from idc.config import HIGHER_BETTER, LOWER_BETTER, VALID_METRICS
 
 
 def _check_metric_spread(
@@ -42,12 +42,20 @@ def _check_rnd_baseline(metric: str, df_group: pd.DataFrame) -> tuple[bool, str]
     Check if RND baseline is not dominating.
 
     Args:
-        metric: Metric column name.
+        metric: Metric column name. Must be in VALID_METRICS.
         df_group: DataFrame for a single (D, f) group.
 
     Returns:
         Tuple of (passed, reason). Reason is 'ok' or 'rnd_leads'.
+
+    Raises:
+        ValueError: If metric is not recognized in config.
     """
+    if metric not in VALID_METRICS:
+        raise ValueError(
+            f"Unknown metric '{metric}'. Valid metrics: {sorted(VALID_METRICS)}"
+        )
+
     rnd_rows = df_group[df_group["method"] == "RND"]
     if len(rnd_rows) == 0:
         return True, "ok"

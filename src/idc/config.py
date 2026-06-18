@@ -39,14 +39,9 @@ PROPERTIES_MEASURED
     dimensions rather than as part of the core evaluation repertoire.
 PROPERTIES_OPEN
     Set of property codes with no implemented metric in the current pipeline.
-    Current open gaps: CC (Coherence — requires user study), CR
-    (Comprehensibility — requires user study), TR (Transparency — not
-    directly computable from attribution vectors), CT (Contrastivity —
-    requires explicit alternative prediction targets).  Note: CA
-    (Causality / Counterfactuals) is partially addressed by CAA_mean and the
-    proposed DFS metric in :mod:`idc.metrics.causality`; SUFF_mean also maps
-    to CA but is globally degenerate.  FA (Fairness) is in PROPERTIES_MEASURED
-    as a prototype, not here.
+    Current open gaps: CR (Comprehensibility — requires user study),
+    TR (Transparency — not directly computable from attribution vectors),
+    CT (Contrastivity — requires explicit alternative prediction targets).
 """
 
 SEED_F1 = 42
@@ -71,7 +66,7 @@ TH = dict(
 FAMILIES = {
     "A_fidelity": ["AOPC_mean", "INFD_mean", "COMP_mean"],
     "B_robustness": ["SENS_mean", "LIPS_mean"],
-    "D_sparsity_cov": ["GINI_mean", "SUFF_mean"],
+    "D_sparsity_cov": ["GINI_mean"],
 }
 HIGHER_BETTER = [
     "AOPC_adj",
@@ -79,13 +74,13 @@ HIGHER_BETTER = [
     "SENS_mean",
     "STAB_mean",
     "GINI_mean",
-    "CAA_mean",
+    "CA_mean",
 ]
 LOWER_BETTER = [
     "INFD_mean",
     "LIPS_mean",
     "COMP_mean",
-    "SUFF_mean",
+    "CC_mean",
     "EQL_mean",
     "EQT_mean",
 ]
@@ -97,11 +92,19 @@ METRIC_TO_PROPS = {
     "SENS_mean": {"RB"},
     "LIPS_mean": {"RB"},
     "STAB_mean": {"RB"},
-    "GINI_mean": {"PM"},
-    "SUFF_mean": {"FF", "CA", "PM"},
-    "CAA_mean": {"CA"},
+    "GINI_mean": {"PM", "CL"},
+    "CA_mean": {"CA"},
+    "CC_mean": {"CC"},
     "EQL_mean": {"FA"},
     "EQT_mean": {"FA"},
 }
-PROPERTIES_MEASURED = {"FF", "CA", "PM", "CL", "RB", "FA"}
-PROPERTIES_OPEN = {"CC", "CR", "TR", "CT"}
+# REMOVED: "CAA_mean"
+# - CAA (Counterfactual Attribution Agreement): Deprecated, classification-only, D2 only.
+#   CA (CausalAlign) provides regression-compatible causality measurement instead.
+# NOTE: "CC_mean" is computed in NB02 via sanity_check for gradient-based methods (IG/SG/DL).
+#   For LIME/KS/TS it will be NaN (not computable without access to attribution function).
+
+# All metrics that can be evaluated (used by informativeness axiom validation)
+VALID_METRICS = set(HIGHER_BETTER) | set(LOWER_BETTER) | set(METRIC_TO_PROPS.keys())
+PROPERTIES_MEASURED = {"FF", "CA", "PM", "CL", "RB", "FA", "CC"}
+PROPERTIES_OPEN = {"CR", "TR", "CT"}

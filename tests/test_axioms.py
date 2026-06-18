@@ -126,6 +126,13 @@ def test_informative_no_rnd_row_still_evaluates():
     assert reason == "ok"
 
 
+def test_informative_unknown_metric_raises():
+    """metric_is_informative raises ValueError for unknown metrics not in config."""
+    df = _group("UNKNOWN_METRIC", [0.1, 0.2, 0.3], rnd_val=0.05)
+    with pytest.raises(ValueError, match="Unknown metric"):
+        metric_is_informative("UNKNOWN_METRIC", df, {"informative_eps": 0.01})
+
+
 def test_informative_rnd_leads_eql_mean():
     """EQL_mean is lower-better (from config); RND <= min real value triggers rnd_leads."""
     df = _group("EQL_mean", [0.2, 0.3, 0.4], rnd_val=0.05)

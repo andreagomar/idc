@@ -122,7 +122,8 @@ def correlation_matrix_from_rankings(
 
     Args:
         rankings: Dict produced by :func:`build_rankings`, keyed by
-            (D, f, metric_col) and mapping to pd.Series(method -> rank).
+            (D, f, metric_col) and mapping to pd.Series(method -> rank_value).
+            Each Series maps method name (str) to its rank as a scalar float.
         metric_cols: List of metric names that define the matrix axes.
 
     Returns:
@@ -146,20 +147,9 @@ def correlation_matrix_from_rankings(
                     continue
                 common = ranks.index.intersection(ranks_B.index)
                 for m in common:
-                    a = ranks.loc[m]
-                    b = ranks_B.loc[m]
-                    a = (
-                        float(np.asarray(a).mean())
-                        if hasattr(a, "__len__")
-                        else float(a)
-                    )
-                    b = (
-                        float(np.asarray(b).mean())
-                        if hasattr(b, "__len__")
-                        else float(b)
-                    )
-                    vA.append(a)
-                    vB.append(b)
+                    # ranks.loc[m] returns scalar rank value; convert to float
+                    vA.append(float(ranks.loc[m]))
+                    vB.append(float(ranks_B.loc[m]))
             if len(vA) < 3 or len(set(vA)) < 2 or len(set(vB)) < 2:
                 continue
             rho, _ = spearmanr(vA, vB)
@@ -258,20 +248,9 @@ def correlation_matrix_with_pvalues(
                     continue
                 common = ranks.index.intersection(ranks_B.index)
                 for m in common:
-                    a = ranks.loc[m]
-                    b = ranks_B.loc[m]
-                    a = (
-                        float(np.asarray(a).mean())
-                        if hasattr(a, "__len__")
-                        else float(a)
-                    )
-                    b = (
-                        float(np.asarray(b).mean())
-                        if hasattr(b, "__len__")
-                        else float(b)
-                    )
-                    vA.append(a)
-                    vB.append(b)
+                    # ranks.loc[m] returns scalar rank value; convert to float
+                    vA.append(float(ranks.loc[m]))
+                    vB.append(float(ranks_B.loc[m]))
             if len(vA) < 3 or len(set(vA)) < 2 or len(set(vB)) < 2:
                 continue
             # Seed derived from the canonical position of (mA, mB) in the

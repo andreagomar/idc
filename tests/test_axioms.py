@@ -126,28 +126,12 @@ def test_informative_no_rnd_row_still_evaluates():
     assert reason == "ok"
 
 
-def test_informative_rnd_leads_caa_mean():
-    """CAA_mean is higher-better (from config); RND >= max real value triggers rnd_leads."""
-    df = _group("CAA_mean", [0.1, 0.2, 0.3], rnd_val=0.5)
-    ok, reason = metric_is_informative("CAA_mean", df, {"informative_eps": 0.01})
-    assert not ok
-    assert reason == "rnd_leads"
-
-
 def test_informative_rnd_leads_eql_mean():
     """EQL_mean is lower-better (from config); RND <= min real value triggers rnd_leads."""
     df = _group("EQL_mean", [0.2, 0.3, 0.4], rnd_val=0.05)
     ok, reason = metric_is_informative("EQL_mean", df, {"informative_eps": 0.01})
     assert not ok
     assert reason == "rnd_leads"
-
-
-def test_informative_ok_caa_mean_rnd_not_leading():
-    """CAA_mean is informative when it has spread and RND is clearly below real methods."""
-    df = _group("CAA_mean", [0.2, 0.4, 0.6], rnd_val=0.1)
-    ok, reason = metric_is_informative("CAA_mean", df, {"informative_eps": 0.01})
-    assert ok
-    assert reason == "ok"
 
 
 # ── build_informativeness_table ───────────────────────────────────────

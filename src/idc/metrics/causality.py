@@ -20,8 +20,17 @@ DFS — Decision Flip Score  (proposed candidate for the CA gap)
     DFS fills the gap left by SUFF (which is globally degenerate due to
     scale sensitivity in regression and RND-leads in most contexts).
 
-Both metrics are classification-only — there is no natural decision boundary
+CAA is classification-only — there is no natural decision boundary
 in regression tasks.
+
+CausalAlign — Causal Alignment (intervention-based, regression-compatible)
+    Measures how well attributions rank features by their true causal
+    (interventional) effect on the model output. For each feature j,
+    computes the output change when that feature is replaced by its
+    baseline value, then measures Spearman rank correlation between
+    |phi| and |intervention effects|.  High CA means attributions
+    correctly identify which features causally drive the output.
+    Works for both regression and classification.
 """
 
 from typing import Any, Callable
@@ -39,6 +48,10 @@ def counterfactual_attribution_agreement(
     pred_reference: np.ndarray,
 ) -> np.ndarray:
     """
+    **DEPRECATED:** Disconnected from active pipeline. Superseded by causal_alignment()
+    for regression-compatible causality measurement. Function retained in codebase for
+    reference only.
+
     Counterfactual Attribution Agreement (CAA).
     For each instance x_i in X_sample, finds the nearest real instance in
     X_reference that carries a different predicted class (the data-anchored
@@ -303,6 +316,8 @@ def decision_flip(
 
     N, d = phi.shape
     baseline = np.asarray(baseline, dtype=np.float32).ravel()
+    if baseline.shape[0] != d:
+        raise ValueError(f"baseline must have d={d} elements; got {baseline.shape[0]}")
     max_k = d if max_features is None else min(int(max_features), d)
 
     # Descending rank order of |phi| per instance.
@@ -339,5 +354,121 @@ def decision_flip(
             scores[i] = float(d - k_flip + 1) / d
 
         # else: scores[i] remains 0.0 (no flip within max_k steps)
+
+    return scores
+
+
+def causal_alignment(
+    phi: np.ndarray,
+    X_input: np.ndarray,
+    predict_fn: Callable[..., Any],
+    x_baseline: np.ndarray,
+) -> np.ndarray:
+    """
+    Causal Alignment (CA) metric: regression and classification compatible.
+
+    Measures how well attributions rank features by their true causal
+    (interventional) effect on the model output. For each feature j,
+    computes the change in model output when that feature is replaced
+    by its baseline value:
+
+        Delta_j(x_i) = f(x_i) - f(x_i with x_i[j] := baseline[j])
+
+    Then measures the rank correlation between the attribution vector
+    and the magnitude of interventional effects:
+
+        CA_i = Spearman( |phi_i|, |Delta_i| ) over all features j
+
+    Averaging over instances gives the per-method CA score.
+
+    Motivation
+    ----------
+    In regression with many moderately-important features, SUFF_mean
+    (magnitude preservation) becomes degenerate because removing top-k
+    features still leaves other important features that predict well,
+    so RND baseline achieves comparable scores.  CausalAlign avoids this
+    by measuring whether attributions correctly identify which features
+    causally drive output changes — a more fundamental property of
+    causality.  Unlike SUFF, CA works naturally for both regression
+    and classification.
+
+    Relation to other metrics
+    --------------------------
+    * **SUFF (Sufficiency)**: Asks "can the top-k features alone recreate
+      the output?" (magnitude-based).  Degenerate in regression when all
+      features matter.
+    * **CAA (Counterfactual Attribution Agreement)**: Asks "do attributions
+      match real opposite-class instances?" (data-anchored, classification-
+      only).
+    * **CausalAlign**: Asks "do attributions rank features by causal effect?"
+      (intervention-based, regression-compatible).
+
+    Computational cost
+    ------------------
+    O(N x d) model evaluations: for each instance, one forward pass with
+    each of d features replaced by baseline.  For N=150, d=95 this is
+    150 * 95 ≈ 14,250 forward passes.  Negligible for MLP and XGBoost
+    on small-to-medium datasets.
+
+    Args:
+        phi: Attribution matrix of shape (N, d).
+        X_input: Input data of shape (N, d).
+        predict_fn: Callable returning predictions of shape (N,) for input
+            of shape (N, d).  Works with any model type and task
+            (regression, classification).
+        x_baseline: Baseline feature vector of shape (d,).  Typically the
+            training-set column mean.  When a feature is intervened, it
+            is replaced with this value.
+
+    Returns:
+        ndarray of shape (N,) with per-instance CA scores in [-1, 1].
+        NaN is returned for instances where the intervention effects are
+        constant (no feature has a causal effect) or where the attribution
+        vector is constant (no feature is attributed).  Otherwise,
+        CA in [-1, 1] where:
+        - 1.0  = perfect agreement (high |phi| ↔ high |Delta|)
+        - 0.0  = no correlation
+        - -1.0 = perfect disagreement
+    """
+    phi_arr = np.asarray(phi, dtype=np.float32)
+    X_arr = np.asarray(X_input, dtype=np.float32)
+    if phi_arr.shape != X_arr.shape:
+        raise ValueError(
+            f"phi and X_input must have the same shape; got {phi_arr.shape} vs {X_arr.shape}"
+        )
+
+    N, d = phi_arr.shape
+    baseline = np.asarray(x_baseline, dtype=np.float32).ravel()
+    if baseline.shape[0] != d:
+        raise ValueError(
+            f"x_baseline must have d={d} elements; got {baseline.shape[0]}"
+        )
+
+    # Predict on original instances (batch once)
+    f_original = predict_fn(X_arr)  # (N,)
+
+    scores = np.full(N, np.nan, dtype=np.float32)
+
+    for i in range(N):
+        # Compute intervention effect for each feature:
+        # Delta_j = f(x_i) - f(x_i with feature j replaced by baseline[j])
+        X_intervened = np.tile(X_arr[i : i + 1], (d, 1))  # (d, d) — d copies of x_i
+        for j in range(d):
+            X_intervened[j, j] = baseline[j]  # Replace feature j with baseline
+
+        # Batch prediction: all d interventions
+        f_intervened = predict_fn(X_intervened)  # (d,)
+        delta = np.abs(f_original[i] - f_intervened)  # (d,)
+
+        # Spearman rank correlation: |phi_i| vs |delta_i|
+        attr_abs = np.abs(phi_arr[i])
+        attr_std = float(np.std(attr_abs))
+        delta_std = float(np.std(delta))
+        if attr_std < 1e-10 or delta_std < 1e-10:
+            # Degenerate: no variation in attributions or effects
+            continue
+        rho, _ = spearmanr(attr_abs.tolist(), delta.tolist())
+        if np.isfinite(rho):
+            scores[i] = float(rho)
 
     return scores

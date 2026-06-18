@@ -2,12 +2,16 @@
 # This code is part of the PhD in Artificial Intelligence at UPM.
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
-"""Tests for idc.metrics.causality — CAA and DFS metrics."""
+"""Tests for idc.metrics.causality — DFS metric.
+
+Note: CAA (Counterfactual Attribution Agreement) is deprecated and no longer used.
+The function is retained in src/idc/metrics/causality.py for reference only.
+"""
 
 import numpy as np
 import pytest
 
-from idc.metrics.causality import counterfactual_attribution_agreement, decision_flip
+from idc.metrics.causality import decision_flip
 
 # ── helpers ────────────────────────────────────────────────────────────
 
@@ -20,85 +24,6 @@ def _int_class_fn(batch: np.ndarray) -> np.ndarray:
 def _float_class_fn(batch: np.ndarray) -> np.ndarray:
     """Returns the row-sum as float — must trigger TypeError in decision_flip."""
     return np.asarray(batch, dtype=np.float32).sum(axis=1)
-
-
-# ── CAA: counterfactual_attribution_agreement ──────────────────────────
-
-
-def test_caa_output_shape():
-    """CAA returns an ndarray of shape (N,)."""
-    rng = np.random.default_rng(0)
-    N, M, d = 5, 20, 6
-    phi = rng.standard_normal((N, d)).astype(np.float32)
-    X_sample = rng.standard_normal((N, d)).astype(np.float32)
-    X_ref = rng.standard_normal((M, d)).astype(np.float32)
-    pred_sample = np.zeros(N, dtype=int)
-    pred_reference = np.ones(M, dtype=int)  # all opposite class
-    scores = counterfactual_attribution_agreement(
-        phi, X_sample, X_ref, pred_sample, pred_reference
-    )
-    assert scores.shape == (N,)
-
-
-def test_caa_all_nan_when_no_opposite_class():
-    """CAA is NaN for every instance when the reference pool has only one class."""
-    rng = np.random.default_rng(1)
-    N, M, d = 4, 10, 5
-    phi = rng.standard_normal((N, d)).astype(np.float32)
-    X_sample = rng.standard_normal((N, d)).astype(np.float32)
-    X_ref = rng.standard_normal((M, d)).astype(np.float32)
-    pred_sample = np.ones(N, dtype=int)
-    pred_reference = np.ones(M, dtype=int)  # same class as sample -> no opposite
-    scores = counterfactual_attribution_agreement(
-        phi, X_sample, X_ref, pred_sample, pred_reference
-    )
-    assert np.all(np.isnan(scores))
-
-
-def test_caa_nan_when_counterfactual_identical():
-    """CAA is NaN when the only opposite-class reference equals x_i (delta std = 0)."""
-    d = 4
-    x = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
-    X_ref = x.copy()  # identical point, but labelled with a different class
-    phi = np.ones((1, d), dtype=np.float32)
-    pred_sample = np.array([0], dtype=int)
-    pred_reference = np.array([1], dtype=int)
-    scores = counterfactual_attribution_agreement(
-        phi, x, X_ref, pred_sample, pred_reference
-    )
-    assert np.all(np.isnan(scores))
-
-
-def test_caa_nan_when_attribution_constant():
-    """CAA is NaN when the attribution vector is constant (std < 1e-10)."""
-    d = 5
-    X_sample = np.array([[0.0, 1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
-    X_ref = np.array([[5.0, 0.0, 0.0, 0.0, 0.0]], dtype=np.float32)  # opposite class
-    phi_const = np.ones((1, d), dtype=np.float32)  # std = 0
-    pred_sample = np.array([0], dtype=int)
-    pred_reference = np.array([1], dtype=int)
-    scores = counterfactual_attribution_agreement(
-        phi_const, X_sample, X_ref, pred_sample, pred_reference
-    )
-    assert np.all(np.isnan(scores))
-
-
-def test_caa_values_in_spearman_range():
-    """All non-NaN CAA scores are in [-1, 1]."""
-    rng = np.random.default_rng(2)
-    N, M, d = 10, 30, 8
-    phi = rng.standard_normal((N, d)).astype(np.float32)
-    X_sample = rng.standard_normal((N, d)).astype(np.float32)
-    X_ref = rng.standard_normal((M, d)).astype(np.float32)
-    pred_sample = (rng.random(N) > 0.5).astype(int)
-    pred_reference = (rng.random(M) > 0.5).astype(int)
-    scores = counterfactual_attribution_agreement(
-        phi, X_sample, X_ref, pred_sample, pred_reference
-    )
-    finite = scores[np.isfinite(scores)]
-    if len(finite):
-        assert np.all(finite >= -1.0 - 1e-6)
-        assert np.all(finite <= 1.0 + 1e-6)
 
 
 # ── DFS: decision_flip ─────────────────────────────────────────────────

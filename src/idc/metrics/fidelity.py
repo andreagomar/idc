@@ -52,6 +52,18 @@ def aopc(
         faithfulness of the attribution method.
     """
     N, d = phi.shape
+
+    # Validate x_baseline
+    x_baseline = np.asarray(x_baseline, dtype=np.float32)
+    if x_baseline.shape[0] != d:
+        raise ValueError(
+            f"x_baseline must have d={d} features, but got shape {x_baseline.shape}"
+        )
+    if not np.all(np.isfinite(x_baseline)):
+        raise ValueError(
+            "x_baseline contains NaN or Inf values, which would corrupt AOPC computation"
+        )
+
     if K is None:
         K = min(d, 10)
     order = np.argsort(-np.abs(phi), axis=1)

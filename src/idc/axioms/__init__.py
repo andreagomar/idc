@@ -56,6 +56,13 @@ from idc.axioms.informativeness import (
     metric_is_informative,
 )
 
+# Loaders
+from idc.axioms.loaders import (
+    load_metric_independence,
+    load_metric_informativeness,
+    load_metric_pairs,
+)
+
 # Shared utilities
 from idc.axioms.shared import build_metric_score_matrix, compute_metric_pca
 
@@ -84,4 +91,8 @@ __all__ = [
     "greedy_minimal_suite",
     # Helpers
     "compute_aopc_adjusted",
+    # Loaders
+    "load_metric_independence",
+    "load_metric_informativeness",
+    "load_metric_pairs",
 ]

@@ -3,7 +3,7 @@
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
 """
-Tests for idc.suite - greedy_minimal_suite convergence and suite scoring.
+Tests for idc.axioms - greedy_minimal_suite convergence and suite scoring.
 """
 
 import pandas as pd

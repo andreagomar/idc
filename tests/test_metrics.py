@@ -18,7 +18,9 @@ from idc.metrics.pairwise import (
     rank_disagreement,
 )
 from idc.metrics.robustness import local_lipschitz, sensitivity_n, stability_rank
-from idc.metrics.sparsity import gini_index, sufficiency
+from idc.metrics.sparsity import gini_index
+
+# REMOVED: sufficiency (degenerate metric, replaced by CA_mean)
 
 # ── Fidelity: aopc ───────────────────────────────────────────────────
 
@@ -161,45 +163,13 @@ def test_gini_concentrated_attribution_is_high():
     assert np.all(result > 0.7)
 
 
-# ── Sparsity: sufficiency ─────────────────────────────────────────────
-
-
-def test_sufficiency_output_shape(phi, x, x_baseline, linear_predict_fn):
-    """
-    Verify that sufficiency returns an array of shape (N,) where N is the number of
-    instances.
-    """
-    assert sufficiency(phi, x, linear_predict_fn, x_baseline).shape == (8,)
-
-
-def test_sufficiency_values_nonpositive(phi, x, x_baseline, linear_predict_fn):
-    """
-    Sufficiency should be non-positive since it's defined as f(x_topk) - f(x),
-    and f(x_topk) ≤ f(x) for top-k features.
-    """
-    result = sufficiency(phi, x, linear_predict_fn, x_baseline)
-    assert np.all(result <= 0)
-
-
-def test_sufficiency_all_features_gives_zero_loss(x, x_baseline, linear_predict_fn):
-    """
-    Test that sufficiency is zero when all features are included in the top-k set,
-    since then x_topk == x and f(x_topk) == f(x).
-    """
-    # k = d -> x_topk == x -> f(x_topk) == f(x) -> sufficiency = 0
-    N, d = x.shape
-    phi_ones = np.ones((N, d), dtype=np.float32)
-    result = sufficiency(phi_ones, x, linear_predict_fn, x_baseline, k=d)
-    np.testing.assert_allclose(result, 0.0, atol=1e-5)
-
-
-def test_sufficiency_default_k_is_quarter_d(x, x_baseline, linear_predict_fn):
-    """Test that sufficiency with default k uses k = d//4 and returns the expected shape."""
-    N, d = x.shape
-    phi_ones = np.ones((N, d), dtype=np.float32)
-    # Just verify it runs without error with default k
-    result = sufficiency(phi_ones, x, linear_predict_fn, x_baseline)
-    assert result.shape == (N,)
+# REMOVED: All Sparsity: sufficiency tests
+# Reason: sufficiency() function removed (degenerate metric, replaced by CA_mean)
+# The following test functions have been commented out:
+# - test_sufficiency_output_shape
+# - test_sufficiency_values_nonpositive
+# - test_sufficiency_all_features_gives_zero_loss
+# - test_sufficiency_default_k_is_quarter_d
 
 
 # ── Robustness: sensitivity_n ─────────────────────────────────────────

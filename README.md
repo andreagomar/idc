@@ -204,8 +204,7 @@ from idc.models import load_mlp
 from idc.xplainers import attribute_ig
 from idc.metrics.fidelity import aopc
 from idc.metrics.causality import counterfactual_attribution_agreement
-from idc.axioms import metric_is_informative, compute_coverage
-from idc.suite import greedy_minimal_suite
+from idc.axioms import metric_is_informative, compute_coverage, greedy_minimal_suite
 
 # Load data and model
 X_train, X_test, y_train, y_test, *_ = load_d2()

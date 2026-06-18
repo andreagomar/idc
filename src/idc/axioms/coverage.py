@@ -20,8 +20,6 @@ _SATISFACTION_CHECKERS = {
     "STAB_mean": lambda row, grp, th: float(row["STAB_mean"]) > th["stability_min"],
     "INFD_mean": lambda row, grp, th: float(row["INFD_mean"])
     < grp["INFD_mean"].median(),
-    "SUFF_mean": lambda row, grp, th: float(row["SUFF_mean"])
-    < grp["SUFF_mean"].median(),
     "COMP_mean": lambda row, grp, th: float(row["COMP_mean"])
     < grp["COMP_mean"].median(),
     "SENS_mean": lambda row, grp, th: float(row["SENS_mean"])
@@ -29,6 +27,7 @@ _SATISFACTION_CHECKERS = {
     "LIPS_mean": lambda row, grp, th: float(row["LIPS_mean"])
     < grp["LIPS_mean"].median(),
 }
+# REMOVED: "SUFF_mean" — disconnected (degenerate metric, replaced by CA_mean)
 
 
 def metric_satisfied(
@@ -44,7 +43,7 @@ def metric_satisfied(
     - ``AOPC_mean`` : ``AOPC_adj > th['aopc_adj_min']`` (absolute threshold).
     - ``GINI_mean`` : ``GINI_mean > th['gini_min']`` (absolute threshold).
     - ``STAB_mean`` : ``STAB_mean > th['stability_min']`` (absolute threshold).
-    - ``INFD_mean``, ``SUFF_mean``, ``COMP_mean``: value < group P50 (relative).
+    - ``INFD_mean``, ``COMP_mean``: value < group P50 (relative).
     - ``SENS_mean`` : value > group P50 (relative).
     - ``LIPS_mean`` : value < group P50 (relative).
 

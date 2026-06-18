@@ -48,11 +48,11 @@ def df_metrics():
     and the group has sufficient spread to be informative.
     """
     rows = [
-        # method   AOPC   INFD  COMP  SENS  LIPS  GINI  SUFF   STAB
-        ("IG", 0.30, 0.05, 0.02, 0.80, 0.10, 0.70, -0.05, 0.75),
-        ("SG", 0.25, 0.07, 0.04, 0.75, 0.12, 0.65, -0.07, 0.70),
-        ("LIME", 0.20, 0.09, 0.06, 0.65, 0.15, 0.55, -0.10, 0.60),
-        ("RND", 0.05, 0.20, 0.15, 0.30, 0.40, 0.20, -0.30, 0.20),
+        # method   AOPC   INFD  COMP  SENS  LIPS  GINI  STAB
+        ("IG", 0.30, 0.05, 0.02, 0.80, 0.10, 0.70, 0.75),
+        ("SG", 0.25, 0.07, 0.04, 0.75, 0.12, 0.65, 0.70),
+        ("LIME", 0.20, 0.09, 0.06, 0.65, 0.15, 0.55, 0.60),
+        ("RND", 0.05, 0.20, 0.15, 0.30, 0.40, 0.20, 0.20),
     ]
     return pd.DataFrame(
         [
@@ -66,10 +66,9 @@ def df_metrics():
                 "SENS_mean": se,
                 "LIPS_mean": li,
                 "GINI_mean": gi,
-                "SUFF_mean": su,
                 "STAB_mean": st,
             }
-            for m, ao, inf, co, se, li, gi, su, st in rows
+            for m, ao, inf, co, se, li, gi, st in rows
         ]
     )
 

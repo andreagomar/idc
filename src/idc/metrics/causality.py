@@ -5,14 +5,23 @@
 """
 Causality and counterfactual alignment metrics for XAI attribution methods.
 
-Two metrics for the CA (Causality / Counterfactuals) property are provided:
+Active vs. reference
+--------------------
+The metric wired into the empirical pipeline (NB03 → NB05) for the CA
+(Causality / Counterfactuals) property is **CausalAlign** (``causal_alignment``).
+``counterfactual_attribution_agreement`` (CAA) and ``decision_flip`` (DFS) are
+**not used in the matched experiment** — they are retained as reference
+implementations because they did not fit the experimental setup (CAA and DFS
+are classification-only, so they cannot score the regression dataset D1, whereas
+CausalAlign covers both tasks). They are kept intentionally for future reuse and
+to document the design space; do not assume they feed any reported result.
 
-CAA — Counterfactual Attribution Agreement
+CAA — Counterfactual Attribution Agreement  (reference only)
     Data-anchored: finds the nearest real opposite-class instance in a
     reference pool and measures whether |phi| correctly ranks the features
     that actually differ between x_i and that neighbour.
 
-DFS — Decision Flip Score  (proposed candidate for the CA gap)
+DFS — Decision Flip Score  (reference only; proposed candidate for the CA gap)
     Model-anchored: removes features in decreasing attribution-importance
     order, replacing each with its training-mean baseline, and measures
     how quickly the model's predicted class changes.  Higher DFS means
@@ -20,10 +29,10 @@ DFS — Decision Flip Score  (proposed candidate for the CA gap)
     DFS fills the gap left by SUFF (which is globally degenerate due to
     scale sensitivity in regression and RND-leads in most contexts).
 
-CAA is classification-only — there is no natural decision boundary
+CAA and DFS are classification-only — there is no natural decision boundary
 in regression tasks.
 
-CausalAlign — Causal Alignment (intervention-based, regression-compatible)
+CausalAlign — Causal Alignment (intervention-based, regression-compatible) — ACTIVE
     Measures how well attributions rank features by their true causal
     (interventional) effect on the model output. For each feature j,
     computes the output change when that feature is replaced by its
@@ -131,6 +140,10 @@ def decision_flip(
     """
     Decision Flip Score (DFS) — proposed candidate metric for the CA
     (Causality / Counterfactuals) property.
+
+    **Reference only:** not wired into the matched experiment (classification-only,
+    so it cannot score the regression dataset D1). Retained for future reuse;
+    the active CA metric is :func:`causal_alignment`.
 
     Motivation and role in the IDC framework
     -----------------------------------------

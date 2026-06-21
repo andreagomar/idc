@@ -11,6 +11,7 @@ Independence axiom: evaluating metric and method independence.
 import dcor
 import numpy as np
 import pandas as pd
+from sklearn.feature_selection import mutual_info_regression
 
 
 def is_independent(
@@ -88,16 +89,58 @@ def _compute_max_distance_correlation(
     return max_dcor
 
 
+def _compute_max_mutual_information(
+    col_i: np.ndarray,
+    score_matrix: np.ndarray,
+    n_metrics: int,
+    n_obs: int,
+    i: int,
+) -> float:
+    """
+    Compute maximum mutual information of column i with all other columns.
+    Uses k-NN mutual information estimator from sklearn.
+
+    Args:
+        col_i: Column vector to compare.
+        score_matrix: Full score matrix.
+        n_metrics: Number of metrics (columns).
+        n_obs: Number of observations.
+        i: Column index of col_i.
+
+    Returns:
+        Maximum MI value.
+    """
+    n_neighbors = max(1, min(3, n_obs - 2))
+    max_mi = 0.0
+    for j in range(n_metrics):
+        if i != j:
+            col_j = score_matrix[:, j]
+            mi_ij = mutual_info_regression(
+                col_i.reshape(-1, 1), col_j, random_state=42, n_neighbors=n_neighbors
+            )[0]
+            max_mi = max(max_mi, mi_ij)
+    return max_mi
+
+
 def compute_metric_independence_l2(
     score_matrix: np.ndarray,
     metric_names: list[str],
     tau_ind: float = 0.5,
 ) -> pd.DataFrame:
     """
-    Compute Level 2 Independence score using distance correlation.
-    For each metric, computes the maximum distance correlation with all
-    other metrics and derives ind_score = 1 - max_dcor. Metrics with
-    ind_score > tau_ind are flagged as independent.
+    Compute Level 2 Independence score using distance correlation (primary)
+    and mutual information (diagnostic).
+
+    For each metric, computes:
+    - max_dcor: maximum distance correlation with all other metrics
+    - ind_score = 1 - max_dcor (primary independence measure)
+    - max_mi: maximum mutual information with all other metrics
+    - ind_score_mi = 1 - normalized_mi (diagnostic MI-based independence)
+    - is_independent flag based on ind_score > tau_ind
+
+    Metrics with ind_score > tau_ind are flagged as independent.
+    MI is included as an additional diagnostic signal without changing
+    the semantics of the independence decision, which remains driven by dCor.
 
     Args:
         score_matrix: ndarray of shape (n_obs, n_metrics), standardized.
@@ -106,18 +149,31 @@ def compute_metric_independence_l2(
                 Defaults to 0.5.
 
     Returns:
-        DataFrame with columns [metric, ind_score, is_independent],
+        DataFrame with columns:
+        [metric, ind_score, is_independent, max_dcor, max_mi, ind_score_mi],
         sorted by ind_score descending.
         Returns empty DataFrame with correct columns if n_obs < 3 or n_metrics < 2.
     """
     n_obs, n_metrics = score_matrix.shape
     if n_obs < 3 or n_metrics < 2:
-        return pd.DataFrame(columns=["metric", "ind_score", "is_independent"])
+        return pd.DataFrame(
+            columns=[
+                "metric",
+                "ind_score",
+                "is_independent",
+                "max_dcor",
+                "max_mi",
+                "ind_score_mi",
+            ]
+        )
 
     rows = []
     for i in range(n_metrics):
         col_i = score_matrix[:, i]
         max_dcor = _compute_max_distance_correlation(col_i, score_matrix, n_metrics, i)
+        max_mi = _compute_max_mutual_information(
+            col_i, score_matrix, n_metrics, n_obs, i
+        )
         ind_score = np.clip(1.0 - max_dcor, 0.0, 1.0)
         is_independent = ind_score > tau_ind
 
@@ -126,8 +182,23 @@ def compute_metric_independence_l2(
                 "metric": metric_names[i],
                 "ind_score": ind_score,
                 "is_independent": is_independent,
+                "max_dcor": max_dcor,
+                "max_mi": max_mi,
+                "ind_score_mi": None,  # Will be computed after normalization
             }
         )
 
     df_ind = pd.DataFrame(rows)
+
+    # Normalize MI across all metrics and compute ind_score_mi
+    mi_min = df_ind["max_mi"].min()
+    mi_max = df_ind["max_mi"].max()
+
+    if mi_min == mi_max:
+        # All MI values are identical; set normalized_mi to 0
+        df_ind["ind_score_mi"] = 1.0
+    else:
+        normalized_mi = (df_ind["max_mi"] - mi_min) / (mi_max - mi_min)
+        df_ind["ind_score_mi"] = 1.0 - normalized_mi
+
     return df_ind.sort_values("ind_score", ascending=False).reset_index(drop=True)

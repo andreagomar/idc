@@ -559,11 +559,18 @@ def test_compute_metric_pca_loadings_shape(df_metrics):
 
 
 def test_compute_metric_independence_l2_correct_columns(df_metrics):
-    """Result should have metric, ind_score, and is_independent columns."""
+    """Result should expose the dCor-based independence columns plus MI diagnostics."""
     metrics = ["AOPC_mean", "INFD_mean", "COMP_mean"]
     score_matrix, _ = build_metric_score_matrix(df_metrics, metrics)
     df_ind = compute_metric_independence_l2(score_matrix, metrics)
-    assert list(df_ind.columns) == ["metric", "ind_score", "is_independent"]
+    assert list(df_ind.columns) == [
+        "metric",
+        "ind_score",
+        "is_independent",
+        "max_dcor",
+        "max_mi",
+        "ind_score_mi",
+    ]
 
 
 def test_compute_metric_independence_l2_correct_rows(df_metrics):
@@ -600,7 +607,14 @@ def test_compute_metric_independence_l2_edge_case_too_few_obs():
     metrics = ["A", "B"]
     df_ind = compute_metric_independence_l2(score_matrix, metrics)
     assert len(df_ind) == 0
-    assert list(df_ind.columns) == ["metric", "ind_score", "is_independent"]
+    assert list(df_ind.columns) == [
+        "metric",
+        "ind_score",
+        "is_independent",
+        "max_dcor",
+        "max_mi",
+        "ind_score_mi",
+    ]
 
 
 # ── Level 2: compute_metric_dissociability_l2 ────────────────────────

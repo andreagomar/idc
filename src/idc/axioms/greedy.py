@@ -6,6 +6,18 @@
 Greedy metric suite selection algorithm.
 Constructs minimal metric suites that maximize property coverage while
 preferring independent and mutually dissociable metrics.
+
+Dependence-measure agnostic
+---------------------------
+The selector only consumes two summaries: a per-metric independence score
+(``df_ind['Ind_score']``) and a per-pair dependence value (``df_pairs['abs_rho']``,
+expected in [0, 1] where higher = more dependent). It does not care *how* those
+were computed. The headline experiment (NB05) derives both from absolute
+Spearman correlation between concatenated method rankings, and reports the
+distance-correlation / mutual-information analysis (``compute_metric_independence_l2``,
+``compute_metric_dissociability_l2``) as a robustness cross-check. ``example_of_use.py``
+instead feeds the distance-correlation values straight in. Both are valid: pick
+one measure as canonical for a given run and keep it consistent within that run.
 """
 
 import itertools

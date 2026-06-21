@@ -29,14 +29,15 @@ METRIC_TO_PROPS
     Property codes: FF=Functional Fidelity, CA=Causality/Counterfactuals,
     PM=Parsimony, CL=Completeness, RB=Robustness, FA=Fairness.
 PROPERTIES_MEASURED
-    Set of property codes addressed by at least one metric in the suite.
-    Includes FA: the Fairness axis is covered by EQL_mean / EQT_mean, which
-    are prototype implementations computed in NB03 and used as independence
-    triggers in NB04.  FA is intentionally excluded from the minimal-suite
-    greedy (NB05) because it requires sensitive-attribute annotation and
-    operates at a smaller absolute scale than technical metrics — it is
-    presented as a worked example of extending the IDC framework to normative
-    dimensions rather than as part of the core evaluation repertoire.
+    Set of property codes addressed by at least one metric in the suite, and
+    used as the coverage target set by the minimal-suite greedy (NB05).
+    Includes FA: the Fairness axis is covered by EQL_mean / EQT_mean
+    (González-Sendino et al., 2025), which are computable only on D2 (the
+    only dataset with protected attributes). When EQL_mean is healthy it is a
+    legitimate coverage target and is selected into the minimal suite like any
+    other metric; FA is therefore part of the core repertoire, not excluded.
+    On datasets without sensitive attributes EQL/EQT are simply unavailable
+    and FA becomes an empirical gap for that dataset.
 PROPERTIES_OPEN
     Set of property codes with no implemented metric in the current pipeline.
     Current open gaps: CR (Comprehensibility — requires user study),
@@ -103,8 +104,10 @@ METRIC_TO_PROPS = {
 #   Replacement: CA_mean (CausalAlign) provides regression-compatible causality.
 #
 # NOTE on "CC_mean" (Coherence via Sanity Check):
-#   Computed in NB02 for gradient-based methods only (IG/SG/DL).
-#   For LIME/KS/TS: NaN (requires attribution function access for model randomization).
+#   Computed in NB02 for gradient methods (IG/SG/DL) and, via model-agnostic
+#   randomization wrappers, for LIME and KernelSHAP on the MLP models (f1/f2) —
+#   5 of 6 methods per MLP context. TreeSHAP/XGBoost (f3) remain NaN: trees have
+#   no weights to Gaussian-randomize.
 
 # All metrics that can be evaluated (used by informativeness axiom validation)
 VALID_METRICS = set(HIGHER_BETTER) | set(LOWER_BETTER) | set(METRIC_TO_PROPS.keys())

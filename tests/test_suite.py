@@ -6,6 +6,7 @@
 Tests for idc.axioms - greedy_minimal_suite convergence and suite scoring.
 """
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -24,9 +25,14 @@ def _ind_df(overrides: dict | None = None):
     return pd.DataFrame({"metric": list(rows), "Ind_score": list(rows.values())})
 
 
-def _empty_pairs():
-    """df_pairs with no rows."""
-    return pd.DataFrame(columns=["mA", "mB", "abs_rho"])
+def _no_scores() -> dict:
+    """Empty score_cols dict (no dissociability signal)."""
+    return {}
+
+
+def _cols(**named) -> dict:
+    """Build a score_cols dict from keyword arrays, e.g. _cols(AOPC=[...], SENS=[...])."""
+    return {k: np.asarray(v, dtype=float) for k, v in named.items()}
 
 
 # ── coverage ──────────────────────────────────────────────────────────
@@ -91,7 +97,7 @@ def test_coverage_score_is_in_unit_interval():
 
 def test_evaluate_suite_empty_suite():
     """An empty suite should have size 0, Ind_mean 0.0, and Dis_rate None (undefined)."""
-    result = evaluate_suite(set(), _ind_df(), _empty_pairs())
+    result = evaluate_suite(set(), _ind_df(), _no_scores())
     assert result["size"] == 0
     assert result["Ind_mean"] == pytest.approx(0.0)
     assert result["Dis_rate"] is None
@@ -103,7 +109,7 @@ def test_evaluate_suite_single_metric_dis_rate_is_none():
     Dis_rate should be None.
     """
     df_ind = pd.DataFrame({"metric": ["AOPC_mean"], "Ind_score": [0.7]})
-    result = evaluate_suite({"AOPC_mean"}, df_ind, _empty_pairs())
+    result = evaluate_suite({"AOPC_mean"}, df_ind, _no_scores())
     assert result["size"] == 1
     assert result["Dis_rate"] is None
     assert result["Ind_mean"] == pytest.approx(0.7)
@@ -111,29 +117,30 @@ def test_evaluate_suite_single_metric_dis_rate_is_none():
 
 def test_evaluate_suite_two_dissociable_metrics():
     """
-    With two metrics and |rho| < tau_dis, the pair is dissociable and Dis_rate should be
-    1.0.
+    Two (near-)independent columns are set-wise dissociable, so every suite member
+    passes and Dis_rate should be 1.0.
     """
+    rng = np.random.default_rng(0)
     df_ind = pd.DataFrame(
         {"metric": ["AOPC_mean", "SENS_mean"], "Ind_score": [0.6, 0.4]}
     )
-    df_pairs = pd.DataFrame({"mA": ["AOPC"], "mB": ["SENS"], "abs_rho": [0.2]})
-    result = evaluate_suite({"AOPC_mean", "SENS_mean"}, df_ind, df_pairs, tau_dis=0.5)
-    # |rho|=0.2 < 0.5 -> both pairs dissociable -> Dis_rate=1.0
+    cols = _cols(AOPC=rng.normal(size=200), SENS=rng.normal(size=200))
+    result = evaluate_suite({"AOPC_mean", "SENS_mean"}, df_ind, cols, tau_dis=0.5)
     assert result["Dis_rate"] == pytest.approx(1.0)
     assert result["Ind_mean"] == pytest.approx(0.5)
 
 
 def test_evaluate_suite_two_non_dissociable_metrics():
     """
-    With two metrics and |rho| >= tau_dis, the pair is not dissociable and Dis_rate
-    should be 0.0.
+    Two identical columns have dCor = 1, so neither member is dissociable and
+    Dis_rate should be 0.0.
     """
     df_ind = pd.DataFrame(
         {"metric": ["AOPC_mean", "SENS_mean"], "Ind_score": [0.6, 0.4]}
     )
-    df_pairs = pd.DataFrame({"mA": ["AOPC"], "mB": ["SENS"], "abs_rho": [0.9]})
-    result = evaluate_suite({"AOPC_mean", "SENS_mean"}, df_ind, df_pairs, tau_dis=0.5)
+    base = np.linspace(0.0, 1.0, 50)
+    cols = _cols(AOPC=base, SENS=base.copy())
+    result = evaluate_suite({"AOPC_mean", "SENS_mean"}, df_ind, cols, tau_dis=0.5)
     assert result["Dis_rate"] == pytest.approx(0.0)
 
 
@@ -145,7 +152,7 @@ def test_evaluate_suite_metrics_string_uses_short_names():
     df_ind = pd.DataFrame(
         {"metric": ["AOPC_mean", "GINI_mean"], "Ind_score": [0.5, 0.5]}
     )
-    result = evaluate_suite({"AOPC_mean", "GINI_mean"}, df_ind, _empty_pairs())
+    result = evaluate_suite({"AOPC_mean", "GINI_mean"}, df_ind, _no_scores())
     # short names (no '_mean') should appear
     assert "AOPC" in result["metrics"]
     assert "GINI" in result["metrics"]
@@ -159,7 +166,7 @@ def test_evaluate_suite_unknown_metric_ind_defaults_to_zero():
     included in the metrics list.
     """
     df_ind = pd.DataFrame({"metric": ["AOPC_mean"], "Ind_score": [0.8]})
-    result = evaluate_suite({"NOT_IN_IND"}, df_ind, _empty_pairs())
+    result = evaluate_suite({"NOT_IN_IND"}, df_ind, _no_scores())
     assert result["Ind_mean"] == pytest.approx(0.0)
 
 
@@ -171,10 +178,10 @@ def test_greedy_covers_all_target_props():
     A greedy suite should cover all target properties if possible, even if the suite is
     not minimal.
     """
-    target = {"FF", "RB"}
+    target = {"FAITH", "ROB"}
     _, covered, gaps, _ = greedy_minimal_suite(
         _ind_df(),
-        _empty_pairs(),
+        _no_scores(),
         target,
         list(METRIC_TO_PROPS.keys()),
         verbose=False,
@@ -185,10 +192,10 @@ def test_greedy_covers_all_target_props():
 
 def test_greedy_trace_length_matches_suite_size():
     """The trace of the greedy algorithm should have one entry per metric added to the suite."""
-    target = {"FF", "PM"}
+    target = {"FAITH", "PARS"}
     suite, _, _, trace = greedy_minimal_suite(
         _ind_df(),
-        _empty_pairs(),
+        _no_scores(),
         target,
         list(METRIC_TO_PROPS.keys()),
         verbose=False,
@@ -203,12 +210,12 @@ def test_greedy_empty_pool_leaves_all_gaps():
     """
     suite, _, gaps, _ = greedy_minimal_suite(
         _ind_df(),
-        _empty_pairs(),
-        target_props={"FF"},
+        _no_scores(),
+        target_props={"FAITH"},
         healthy_pool=[],
         verbose=False,
     )
-    assert "FF" in gaps
+    assert "FAITH" in gaps
     assert suite == set()
 
 
@@ -217,15 +224,15 @@ def test_greedy_unreachable_property_stays_in_gaps():
     If a target property cannot be covered by any metric in the pool, it should remain in
     gaps even if the greedy algorithm runs to completion.
     """
-    # 'CC' is in PROPERTIES_OPEN - no metric maps to it
+    # 'FA' is in PROPERTIES_OPEN - no metric maps to it
     _, _, gaps, _ = greedy_minimal_suite(
         _ind_df(),
-        _empty_pairs(),
-        target_props={"FF", "CC"},
+        _no_scores(),
+        target_props={"FAITH", "FA"},
         healthy_pool=["AOPC_mean"],
         verbose=False,
     )
-    assert "CC" in gaps
+    assert "FA" in gaps
 
 
 def test_greedy_is_deterministic():
@@ -233,13 +240,13 @@ def test_greedy_is_deterministic():
     Running the greedy algorithm multiple times with the same inputs should yield the same
     suite.
     """
-    target = {"FF", "RB", "PM"}
+    target = {"FAITH", "ROB", "PARS"}
     pool = list(METRIC_TO_PROPS.keys())
     s1, _, _, _ = greedy_minimal_suite(
-        _ind_df(), _empty_pairs(), target, pool, verbose=False
+        _ind_df(), _no_scores(), target, pool, verbose=False
     )
     s2, _, _, _ = greedy_minimal_suite(
-        _ind_df(), _empty_pairs(), target, pool, verbose=False
+        _ind_df(), _no_scores(), target, pool, verbose=False
     )
     assert s1 == s2
 
@@ -249,12 +256,12 @@ def test_greedy_higher_ind_score_breaks_ties():
     If two metrics cover the same properties, the one with the higher Ind_score should be
     chosen.
     """
-    # AOPC_mean and INFD_mean both cover FF only; give INFD a higher Ind score
+    # AOPC_mean and INFD_mean both cover FAITH only; give INFD a higher Ind score
     overrides = {"AOPC_mean": 0.2, "INFD_mean": 0.9}
     suite, _, _, _ = greedy_minimal_suite(
         _ind_df(overrides),
-        _empty_pairs(),
-        target_props={"FF"},
+        _no_scores(),
+        target_props={"FAITH"},
         healthy_pool=["AOPC_mean", "INFD_mean"],
         lambda_D=0.0,
         lambda_I=1.0,
@@ -262,6 +269,29 @@ def test_greedy_higher_ind_score_breaks_ties():
     )
     # With lambda_I=1 and no dissociability signal, INFD wins the tie
     assert "INFD_mean" in suite
+
+
+def test_greedy_coverage_dominates_soft_terms():
+    """
+    Lexicographic selection: a metric covering 2 props (gain 2) is chosen before
+    a metric covering 1 prop (gain 1), even when the gain-1 metric has a huge soft
+    score. The old additive scoring would wrongly pick the gain-1 metric here.
+    """
+    df_ind = pd.DataFrame({"metric": ["M1", "M2"], "Ind_score": [1.0, 0.0]})
+    mapping = {"M1": {"X"}, "M2": {"X", "Y"}}
+    _, _, gaps, trace = greedy_minimal_suite(
+        df_ind,
+        _no_scores(),
+        target_props={"X", "Y"},
+        healthy_pool=["M1", "M2"],
+        lambda_D=100.0,
+        lambda_I=100.0,
+        metric_to_props=mapping,
+        verbose=False,
+    )
+    # M2 (gain 2) chosen first despite M1's huge Ind-driven soft score.
+    assert trace[0]["metric"] == "M2"
+    assert gaps == set()
 
 
 def test_greedy_selected_metrics_are_subset_of_pool():
@@ -272,8 +302,8 @@ def test_greedy_selected_metrics_are_subset_of_pool():
     pool = ["AOPC_mean", "GINI_mean"]
     suite, _, _, _ = greedy_minimal_suite(
         _ind_df(),
-        _empty_pairs(),
-        target_props={"FF", "PM"},
+        _no_scores(),
+        target_props={"FAITH", "PARS"},
         healthy_pool=pool,
         verbose=False,
     )

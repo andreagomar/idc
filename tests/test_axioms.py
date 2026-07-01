@@ -19,6 +19,7 @@ from idc.axioms import (
     compute_metric_independence_l2,
     compute_metric_pairwise_dependence,
     compute_metric_pca,
+    compute_setwise_dissociability,
     dis_matrix,
     is_dissociable,
     is_independent,
@@ -133,12 +134,34 @@ def test_informative_unknown_metric_raises():
         metric_is_informative("UNKNOWN_METRIC", df, {"informative_eps": 0.01})
 
 
-def test_informative_rnd_leads_eql_mean():
-    """EQL_mean is lower-better (from config); RND <= min real value triggers rnd_leads."""
-    df = _group("EQL_mean", [0.2, 0.3, 0.4], rnd_val=0.05)
-    ok, reason = metric_is_informative("EQL_mean", df, {"informative_eps": 0.01})
+def test_informative_rnd_leads_cc_mean():
+    """CC_mean is lower-better (from config); RND <= min real value triggers rnd_leads."""
+    df = _group("CC_mean", [0.2, 0.3, 0.4], rnd_val=0.05)
+    ok, reason = metric_is_informative("CC_mean", df, {"informative_eps": 0.01})
     assert not ok
     assert reason == "rnd_leads"
+
+
+def test_informative_is_unary_ignores_other_metrics():
+    """
+    The verdict for one metric must not change when *other* metric columns
+    change. Informativeness is strictly unary: it reads only its own column
+    and the RND baseline, never any sibling metric.
+    """
+    th_local = {"informative_eps": 0.01}
+    base = pd.DataFrame(
+        [
+            {"method": "A", "AOPC_mean": 0.1, "SENS_mean": 0.5},
+            {"method": "B", "AOPC_mean": 0.2, "SENS_mean": 0.6},
+            {"method": "C", "AOPC_mean": 0.3, "SENS_mean": 0.7},
+            {"method": "RND", "AOPC_mean": 0.05, "SENS_mean": 0.9},
+        ]
+    )
+    v1 = metric_is_informative("AOPC_mean", base, th_local)
+    mutated = base.copy()
+    mutated["SENS_mean"] = [99.0, -99.0, 0.0, 42.0]
+    v2 = metric_is_informative("AOPC_mean", mutated, th_local)
+    assert v1 == v2
 
 
 # ── build_informativeness_table ───────────────────────────────────────
@@ -709,3 +732,81 @@ def test_compute_metric_dissociability_l2_edge_case_too_few_obs():
     assert len(result["pair_table"]) == 0
     assert np.isnan(result["dissociability_rate"])
     assert len(result["dissimilarity"]) == 0
+
+
+# ── Set-wise Dissociability (the requisite) ───────────────────────────
+
+
+def test_setwise_dissociability_columns():
+    """Result has the expected columns, one row per metric."""
+    rng = np.random.default_rng(0)
+    score_matrix = rng.normal(size=(50, 3))
+    df = compute_setwise_dissociability(score_matrix, ["A", "B", "C"])
+    assert list(df.columns) == [
+        "metric",
+        "dis_score",
+        "is_dissociable",
+        "dcor_with_rest",
+    ]
+    assert len(df) == 3
+
+
+def test_setwise_dissociability_duplicate_not_dissociable():
+    """A metric duplicating another is reconstructible from the set -> low dis_score."""
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=80)
+    b = rng.normal(size=80)
+    score_matrix = np.column_stack([a, b, a.copy()])  # col 2 == col 0
+    df = compute_setwise_dissociability(
+        score_matrix, ["A", "B", "A_copy"], tau_dis=0.5
+    ).set_index("metric")
+    assert not df.loc["A_copy", "is_dissociable"]
+    assert df.loc["A_copy", "dis_score"] < 0.5
+
+
+def test_setwise_dissociability_independent_are_dissociable():
+    """Mutually independent columns are all set-wise dissociable."""
+    rng = np.random.default_rng(2)
+    score_matrix = rng.normal(size=(200, 3))
+    df = compute_setwise_dissociability(score_matrix, ["A", "B", "C"], tau_dis=0.5)
+    assert df["is_dissociable"].all()
+
+
+def test_setwise_dissociability_edge_case_too_few_obs():
+    """Fewer than 3 observations -> empty DataFrame with correct columns."""
+    df = compute_setwise_dissociability(np.array([[1.0, 2.0]]), ["A", "B"])
+    assert len(df) == 0
+    assert list(df.columns) == [
+        "metric",
+        "dis_score",
+        "is_dissociable",
+        "dcor_with_rest",
+    ]
+
+
+def test_independence_and_dissociability_diverge():
+    """
+    The key I != D claim: a metric can be pairwise-independent (no single twin)
+    yet set-wise non-dissociable (reconstructible from the *joint* of others).
+
+    c = (a + b) mod 1 is marginally independent of a and of b individually, but
+    (a, b) jointly determine it. So c is pairwise-independent like a genuinely
+    independent reference d, yet markedly less set-wise dissociable than d.
+    """
+    rng = np.random.default_rng(3)
+    n = 400
+    a = rng.uniform(0, 1, n)
+    b = rng.uniform(0, 1, n)
+    c = (a + b) % 1.0
+    d = rng.uniform(0, 1, n)  # genuinely independent reference
+    score_matrix = np.column_stack([a, b, c, d])
+    metrics = ["A", "B", "C", "D"]
+
+    ind = compute_metric_independence_l2(score_matrix, metrics).set_index("metric")
+    dis = compute_setwise_dissociability(score_matrix, metrics).set_index("metric")
+
+    # C looks independent pairwise (no single twin) ...
+    assert ind.loc["C", "ind_score"] > 0.5
+    # ... but is reconstructible from A and B jointly, so it is less set-wise
+    # dissociable than the genuinely independent D. Independence != Dissociability.
+    assert dis.loc["C", "dis_score"] < dis.loc["D", "dis_score"]

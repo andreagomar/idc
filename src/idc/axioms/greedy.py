@@ -7,41 +7,31 @@ Greedy metric suite selection algorithm.
 Constructs minimal metric suites that maximize property coverage while
 preferring independent and mutually dissociable metrics.
 
-Dependence-measure agnostic
----------------------------
-The selector only consumes two summaries: a per-metric independence score
-(``df_ind['Ind_score']``) and a per-pair dependence value (``df_pairs['abs_rho']``,
-expected in [0, 1] where higher = more dependent). It does not care *how* those
-were computed. The headline experiment (NB05) derives both from absolute
-Spearman correlation between concatenated method rankings, and reports the
-distance-correlation / mutual-information analysis (``compute_metric_independence_l2``,
-``compute_metric_dissociability_l2``) as a robustness cross-check. ``example_of_use.py``
-instead feeds the distance-correlation values straight in. Both are valid: pick
-one measure as canonical for a given run and keep it consistent within that run.
+Inputs
+------
+The selector consumes two precomputed summaries plus the standardized score
+columns:
+
+- ``df_ind``     : per-metric Independence score (``Ind_score`` = 1 - max pairwise
+  dCor), precomputed because Independence is a *pairwise* property.
+- ``score_cols`` : a dict mapping each short metric name (``"_mean"`` stripped) to
+  its standardized score column. Used to compute *set-wise* Dissociability on the
+  fly -- ``1 - dCor(mu, joint of a set)`` -- so Dissociability is reconstructibility
+  from a *group*, genuinely distinct from pairwise Independence. Build it with
+  :func:`idc.axioms.dissociability.score_cols_from_matrix`.
+
+Selection is **lexicographic**: coverage gain dominates, and the soft terms
+(set-wise Dissociability against the current suite, Independence) only break ties
+among equally-covering candidates. This guarantees coverage dominance -- no metric
+is added unless it advances coverage -- for *any* weights ``lambda_D``, ``lambda_I``.
 """
 
-import itertools
 from typing import Optional
 
 import numpy as np
 import pandas as pd
 
-
-def _build_pair_lookup(df_pairs: pd.DataFrame) -> dict[tuple[str, str], float]:
-    """
-    Build lookup dict for metric pair correlations.
-
-    Args:
-        df_pairs: DataFrame with columns mA, mB, abs_rho.
-
-    Returns:
-        Dict mapping (mA, mB) and (mB, mA) to abs_rho values.
-    """
-    lookup: dict[tuple[str, str], float] = {}
-    for _, r in df_pairs.iterrows():
-        lookup[(str(r["mA"]), str(r["mB"]))] = float(r["abs_rho"])
-        lookup[(str(r["mB"]), str(r["mA"]))] = float(r["abs_rho"])
-    return lookup
+from idc.axioms.dissociability import setwise_dcor
 
 
 def _build_independence_lookup(df_ind: pd.DataFrame) -> dict[str, float]:
@@ -57,67 +47,43 @@ def _build_independence_lookup(df_ind: pd.DataFrame) -> dict[str, float]:
     return dict(zip(df_ind["metric"], df_ind["Ind_score"].astype(float)))
 
 
-def _compute_dissociability_with_suite(
+def _setwise_dissociability(
     metric: str,
-    suite: set[str],
-    pair_lookup: dict[tuple[str, str], float],
+    metric_set: set[str],
+    score_cols: dict[str, np.ndarray],
 ) -> float:
     """
-    Compute mean dissociability of a metric against the current suite.
+    Set-wise dissociability of ``metric`` against a set of other metrics:
+    ``1 - dCor(metric, joint of metric_set)``.
 
     Args:
-        metric: Metric to evaluate.
-        suite: Current suite (empty if first step).
-        pair_lookup: Lookup dict for correlations.
+        metric: Full metric name (e.g. ``"AOPC_mean"``).
+        metric_set: Full metric names to measure redundancy against. ``metric``
+            itself is ignored if present. Empty -> returns 0.0.
+        score_cols: Short-name -> standardized column lookup.
 
     Returns:
-        Mean dissociability (1 - mean abs_rho) with suite, or 0 if suite empty.
+        Dissociability in [0, 1]; 0.0 when the set is empty or columns are
+        missing. High = carries information the set lacks (dissociable).
     """
-    if not suite:
+    col = score_cols.get(metric.replace("_mean", ""))
+    if col is None:
         return 0.0
-    metric_short = metric.replace("_mean", "")
-    vals = [
-        1.0 - pair_lookup.get((metric_short, s.replace("_mean", "")), 1.0)
-        for s in suite
+    others = [
+        score_cols[s.replace("_mean", "")]
+        for s in metric_set
+        if s != metric and s.replace("_mean", "") in score_cols
     ]
-    return float(np.mean(vals))
-
-
-def _score_candidate(
-    metric: str,
-    new_props: list[str],
-    suite: set[str],
-    ind_lookup: dict[str, float],
-    pair_lookup: dict[tuple[str, str], float],
-    lambda_D: float,
-    lambda_I: float,
-) -> float:
-    """
-    Compute selection score for one candidate metric.
-
-    Args:
-        metric: Metric to score.
-        new_props: New properties this metric would add.
-        suite: Current suite.
-        ind_lookup: Independence score lookup.
-        pair_lookup: Pair correlation lookup.
-        lambda_D: Weight on dissociability term.
-        lambda_I: Weight on independence term.
-
-    Returns:
-        Combined score.
-    """
-    gain = len(new_props)
-    ind = ind_lookup.get(metric, 0.0)
-    dism = _compute_dissociability_with_suite(metric, suite, pair_lookup)
-    score = gain + lambda_D * dism + lambda_I * ind
-    return score
+    if not others:
+        return 0.0
+    rest = np.column_stack(others)
+    return float(np.clip(1.0 - setwise_dcor(col, rest), 0.0, 1.0))
 
 
 def evaluate_suite(
     suite: set[str],
     df_ind: pd.DataFrame,
-    df_pairs: pd.DataFrame,
+    score_cols: dict[str, np.ndarray],
     tau_dis: float = 0.5,
 ) -> dict[str, object]:
     """
@@ -128,12 +94,12 @@ def evaluate_suite(
     Args:
         suite: Set of metric names (e.g. ``{'COMP_mean', 'GINI_mean', 'SENS_mean'}``).
         df_ind: DataFrame with columns ``metric`` and ``Ind_score``. Each row
-            gives the global independence score for one metric.
-        df_pairs: DataFrame with columns ``mA``, ``mB``, and ``abs_rho``. Each
-            row gives the absolute Spearman correlation between two metrics.
-            Metric names here use the short form (without the ``_mean`` suffix).
-        tau_dis: A pair of metrics is considered dissociable when their
-            ``abs_rho < tau_dis``. Defaults to 0.5.
+            gives the (pairwise) independence score for one metric.
+        score_cols: Dict mapping short metric name to its standardized score
+            column. Used to compute set-wise dissociability within the suite.
+        tau_dis: A suite metric counts as dissociable when its set-wise
+            dissociability against the rest of the suite exceeds ``tau_dis``.
+            Defaults to 0.5.
 
     Returns:
         Dict with keys:
@@ -141,26 +107,29 @@ def evaluate_suite(
         - ``metrics``  : comma-separated sorted short metric names.
         - ``size``     : number of metrics in the suite.
         - ``Ind_mean`` : mean Ind_score across suite metrics (float, rounded to 3 dp).
-        - ``Dis_rate`` : fraction of metric pairs that are dissociable (float, rounded
-                         to 3 dp). None when suite has fewer than two metrics.
+        - ``Dis_rate`` : fraction of suite metrics that are set-wise dissociable
+                         against the rest of the suite (float, rounded to 3 dp).
+                         None when the suite has fewer than two metrics.
     """
     if not suite:
         return {"metrics": "", "size": 0, "Ind_mean": 0.0, "Dis_rate": None}
 
-    short = {m.replace("_mean", "") for m in suite}
-
     ind_lookup = _build_independence_lookup(df_ind)
     ind_mean = float(np.mean([ind_lookup.get(m, 0.0) for m in suite]))
 
-    if len(short) < 2:
+    if len(suite) < 2:
         dis_rate: Optional[float] = None
     else:
-        pair_lookup = _build_pair_lookup(df_pairs)
-        rels = [
-            int(pair_lookup.get((a, b), 1.0) < tau_dis)
-            for a, b in itertools.combinations(sorted(short), 2)
-        ]
-        dis_rate = float(np.mean(rels))
+        flags: list[int] = []
+        for m in suite:
+            if score_cols.get(m.replace("_mean", "")) is None:
+                continue
+            others = suite - {m}
+            if not any(s.replace("_mean", "") in score_cols for s in others):
+                continue
+            dis = _setwise_dissociability(m, others, score_cols)
+            flags.append(int(dis > tau_dis))
+        dis_rate = float(np.mean(flags)) if flags else None
 
     return {
         "metrics": ",".join(sorted(m.replace("_mean", "") for m in suite)),
@@ -172,7 +141,7 @@ def evaluate_suite(
 
 def greedy_minimal_suite(
     df_ind: pd.DataFrame,
-    df_pairs: pd.DataFrame,
+    score_cols: dict[str, np.ndarray],
     target_props: set[str],
     healthy_pool: list[str],
     lambda_D: float = 1.0,
@@ -181,33 +150,38 @@ def greedy_minimal_suite(
     verbose: bool = True,
 ) -> tuple[set[str], set[str], set[str], list[dict[str, object]]]:
     """
-    Select a minimal metric suite with greedy soft-dissociability weighting (v3).
-    At each step, selects the candidate metric from healthy_pool that maximises:
+    Select a minimal metric suite by greedy lexicographic set-cover.
+    At each step, among candidates that add at least one new target property,
+    selects the one that maximises the pair
 
-        score(mu) = gain(mu) + lambda_D * mean_Dis(mu, S) + lambda_I * Ind(mu)
+        (gain(mu),  lambda_D * Dis(mu, S) + lambda_I * Ind(mu))
 
-    where:
+    lexicographically: coverage ``gain`` dominates; the soft term only breaks
+    ties among equally-covering candidates. Here
 
-    - ``gain``     = number of new target properties added by mu.
-    - ``mean_Dis`` = average ``(1 - |rho(mu, s)|)`` over metrics already in suite S.
-    - ``Ind``      = global Ind_score from df_ind.
+    - ``gain``    = number of new target properties added by mu.
+    - ``Dis``     = set-wise dissociability ``1 - dCor(mu, joint of S)`` against the
+                    current suite S (0 when S is empty).
+    - ``Ind``     = pairwise independence score from df_ind.
 
-    Dissociability is a soft weight, not a hard filter, so coverage is always
-    maximised first; among equally-covering candidates, the most dissociable wins.
-    Candidates are iterated in sorted order to ensure deterministic tie-breaking.
-    Stops when all target_props are covered or no remaining candidate adds new
-    properties.
+    Because coverage strictly dominates, no metric is ever added unless it
+    advances coverage, for any ``lambda_D`` / ``lambda_I``. This is a greedy
+    set-cover heuristic, so it approximates -- not guarantees -- the minimum
+    cardinality suite, but it never adds a wholly-redundant metric. Candidates
+    are iterated in sorted order; ties resolve to the alphabetically-smallest
+    metric name. Stops when all target_props are covered or no remaining
+    candidate adds new properties.
 
     Args:
         df_ind: DataFrame with columns ``metric`` and ``Ind_score``.
-        df_pairs: DataFrame with columns ``mA``, ``mB``, and ``abs_rho``.
-            Uses short metric names (without the ``_mean`` suffix).
+        score_cols: Dict mapping short metric name to its standardized score
+            column (for set-wise dissociability).
         target_props: Set of property codes that the suite must cover.
         healthy_pool: List of candidate metric column names (full names,
             e.g. ``'COMP_mean'``). Only metrics that add new properties are
             considered at each step.
-        lambda_D: Weight on the dissociability term. Defaults to 1.0.
-        lambda_I: Weight on the independence term. Defaults to 0.5.
+        lambda_D: Weight on the dissociability tie-break term. Defaults to 1.0.
+        lambda_I: Weight on the independence tie-break term. Defaults to 0.5.
         metric_to_props: Dict mapping metric names to property code sets.
             Defaults to ``METRIC_TO_PROPS`` from :mod:`idc.config` when None.
         verbose: If True, prints one line per selection step to stdout.
@@ -228,38 +202,38 @@ def greedy_minimal_suite(
 
         metric_to_props = METRIC_TO_PROPS
 
+    ind_lookup = _build_independence_lookup(df_ind)
     available: set[str] = set(healthy_pool)
     suite: set[str] = set()
     covered: set[str] = set()
     trace: list[dict[str, object]] = []
 
-    pair_lookup = _build_pair_lookup(df_pairs)
-    ind_lookup = _build_independence_lookup(df_ind)
-
     step = 0
     while covered < target_props and available:
         step += 1
-        candidates: list[tuple[float, int, float, float, str, list[str]]] = []
+        # (metric, gain, ind, dism, soft, new_props)
+        candidates: list[tuple[str, int, float, float, float, list[str]]] = []
 
         for m in sorted(available):
             new_props = (metric_to_props.get(m, set()) - covered) & target_props
             if not new_props:
                 continue
-
             gain = len(new_props)
             ind = ind_lookup.get(m, 0.0)
-            dism = _compute_dissociability_with_suite(m, suite, pair_lookup)
-            score = _score_candidate(
-                m, list(new_props), suite, ind_lookup, pair_lookup, lambda_D, lambda_I
-            )
-
-            candidates.append((score, gain, dism, ind, m, sorted(new_props)))
+            dism = _setwise_dissociability(m, suite, score_cols)
+            soft = lambda_D * dism + lambda_I * ind
+            candidates.append((m, gain, ind, dism, soft, sorted(new_props)))
 
         if not candidates:
             break
 
-        candidates.sort(reverse=True)
-        score, gain, dism, ind, best, new_props = candidates[0]
+        # Lexicographic selection: coverage gain dominates, soft term breaks ties.
+        # max() returns the first maximal element; candidates are in
+        # sorted(available) order, so ties resolve to the smallest metric name.
+        best, gain, ind, dism, soft, new_props = max(
+            candidates, key=lambda c: (c[1], c[4])
+        )
+        score = gain + soft  # additive display value (selection is lexicographic)
 
         if verbose:
             print(

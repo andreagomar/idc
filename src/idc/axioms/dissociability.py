@@ -333,3 +333,114 @@ def compute_metric_dissociability_l2(
         "dissociability_rate": dissociability_rate,
         "dissimilarity": df_dissimilarity,
     }
+
+
+# ── Set-wise Dissociability (the requisite) ───────────────────────────────────
+#
+# Independence is *pairwise*: ind_score(mu) = 1 - max_j dCor(mu, mu_j) — "does any
+# single other metric duplicate me?". Dissociability is *set-wise*:
+# dis_score(mu) = 1 - dCor(mu, P \ {mu}) — "am I reconstructible from the *joint*
+# of all the others?". A metric can be pairwise-independent of every other metric
+# individually yet be a near-combination of several of them together (the
+# multicollinearity case): independent but NOT dissociable. Measuring
+# dissociability set-wise is what breaks the Independence => Dissociability
+# hierarchy that holds in the pairwise regime, making the two requisites
+# logically distinct among informative metrics.
+
+
+def setwise_dcor(col: np.ndarray, rest: np.ndarray) -> float:
+    """
+    Distance correlation between one metric column and the *joint* of the rest.
+
+    Args:
+        col: 1-D array of shape (n_obs,) for the target metric.
+        rest: 2-D array of shape (n_obs, k) stacking all other metric columns.
+            ``k`` may be 0, in which case there is nothing to be redundant with.
+
+    Returns:
+        Distance correlation in [0, 1]. Returns 0.0 when ``rest`` has no columns.
+        High values mean the metric is reconstructible from the others
+        (redundant); low values mean it carries information the set lacks.
+    """
+    col = np.asarray(col, dtype=float)
+    rest = np.asarray(rest, dtype=float)
+    if rest.ndim == 1:
+        rest = rest.reshape(-1, 1)
+    if rest.shape[1] == 0:
+        return 0.0
+    return float(dcor.distance_correlation(col.reshape(-1, 1), rest))
+
+
+def compute_setwise_dissociability(
+    score_matrix: np.ndarray,
+    metric_names: list[str],
+    tau_dis: float = 0.5,
+) -> pd.DataFrame:
+    """
+    Set-wise Dissociability per metric: ``dis_score(mu) = 1 - dCor(mu, rest)``.
+
+    For each metric, measures the multivariate distance correlation between its
+    score column and the joint of all other metric columns. A metric is flagged
+    dissociable when ``dis_score > tau_dis`` (low redundancy with the set).
+
+    Unlike :func:`compute_metric_pairwise_dependence` (which inspects pairs),
+    this captures redundancy that is only visible against the whole set, so it
+    is the operationalisation of the Dissociability *requisite* — distinct from
+    the pairwise Independence requisite.
+
+    Args:
+        score_matrix: ndarray of shape (n_obs, n_metrics), standardized.
+        metric_names: List of metric names, length n_metrics.
+        tau_dis: Dissociability threshold on ``dis_score``. Defaults to 0.5.
+
+    Returns:
+        DataFrame with columns [metric, dis_score, is_dissociable,
+        dcor_with_rest], sorted by dis_score descending. Returns an empty
+        DataFrame with those columns if n_obs < 3 or n_metrics < 2.
+    """
+    cols = ["metric", "dis_score", "is_dissociable", "dcor_with_rest"]
+    n_obs, n_metrics = score_matrix.shape
+    if n_obs < 3 or n_metrics < 2:
+        return pd.DataFrame(columns=cols)
+
+    rows = []
+    for i in range(n_metrics):
+        col_i = score_matrix[:, i]
+        rest = np.delete(score_matrix, i, axis=1)
+        dcor_rest = setwise_dcor(col_i, rest)
+        dis_score = float(np.clip(1.0 - dcor_rest, 0.0, 1.0))
+        rows.append(
+            {
+                "metric": metric_names[i],
+                "dis_score": dis_score,
+                "is_dissociable": bool(dis_score > tau_dis),
+                "dcor_with_rest": dcor_rest,
+            }
+        )
+    return (
+        pd.DataFrame(rows)
+        .sort_values("dis_score", ascending=False)
+        .reset_index(drop=True)
+    )
+
+
+def score_cols_from_matrix(
+    score_matrix: np.ndarray,
+    metric_names: list[str],
+) -> dict[str, np.ndarray]:
+    """
+    Build the short-name -> column lookup the greedy selector consumes for
+    set-wise dissociability.
+
+    Args:
+        score_matrix: ndarray of shape (n_obs, n_metrics), standardized.
+        metric_names: Full metric names (e.g. ``"AOPC_mean"``), length n_metrics.
+
+    Returns:
+        Dict mapping each short metric name (``"_mean"`` stripped) to its 1-D
+        standardized column.
+    """
+    return {
+        name.replace("_mean", ""): score_matrix[:, i]
+        for i, name in enumerate(metric_names)
+    }

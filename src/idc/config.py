@@ -25,24 +25,34 @@ FAMILIES
 HIGHER_BETTER / LOWER_BETTER
     Lists of metric names partitioned by their optimisation direction.
 METRIC_TO_PROPS
-    Maps each metric column name to the set of XAI properties it measures.
-    Property codes: FF=Functional Fidelity, CA=Causality/Counterfactuals,
-    PM=Parsimony, CL=Completeness, RB=Robustness, FA=Fairness.
+    Maps each metric column name to the set of XAI properties (referents) it
+    measures. Property codes are organised by *referent* — the truth-maker a
+    metric is measured against:
+      FAITH = Faithfulness (referent: the model f). Absorbs functional fidelity,
+              completeness, model-causality and sanity/coherence-to-f; these all
+              share the f-referent and are therefore not mutually dissociable in
+              this setting (they form the empirical faithfulness cluster).
+      PARS  = Parsimony (referent: the explanation's form). Computable from phi
+              alone, without querying the model.
+      ROB   = Robustness (referent: input perturbation).
 PROPERTIES_MEASURED
-    Set of property codes addressed by at least one metric in the suite, and
-    used as the coverage target set by the minimal-suite greedy (NB05).
-    Includes FA: the Fairness axis is covered by EQL_mean / EQT_mean
-    (González-Sendino et al., 2025), which are computable only on D2 (the
-    only dataset with protected attributes). When EQL_mean is healthy it is a
-    legitimate coverage target and is selected into the minimal suite like any
-    other metric; FA is therefore part of the core repertoire, not excluded.
-    On datasets without sensitive attributes EQL/EQT are simply unavailable
-    and FA becomes an empirical gap for that dataset.
+    The three referents with a measurable truth-maker in this setting
+    (FAITH, PARS, ROB), used as the coverage target set by the minimal-suite
+    greedy (NB05). A suite covering all three covers every dimension that is
+    genuinely measurable from attributions on tabular post-hoc XAI.
 PROPERTIES_OPEN
-    Set of property codes with no implemented metric in the current pipeline.
-    Current open gaps: CR (Comprehensibility — requires user study),
-    TR (Transparency — not directly computable from attribution vectors),
-    CT (Contrastivity — requires explicit alternative prediction targets).
+    Declared quality axioms with no measurable referent in the current pipeline.
+    They are kept in the vocabulary so Coverage can surface them as gaps:
+      FA     (Fairness — explanation equity needs sensitive attributes and is
+              partly a model-level audit; no genuine explanation-dependent
+              metric exists in the pool. A model audit such as FLAI answers a
+              different, complementary question and sits outside the suite.),
+      CR     (Comprehensibility — requires a user study),
+      TR     (Transparency — property of the generating process, not of phi),
+      CT     (Contrastivity — requires explicit alternative prediction targets),
+      CAUSAL (genuine world-causality — needs an external SCM / known causal
+              graph, absent from real tabular datasets; the model-causality
+              probe CA_mean is a faithfulness facet, not this referent).
 """
 
 SEED_F1 = 42
@@ -82,23 +92,32 @@ LOWER_BETTER = [
     "LIPS_mean",
     "COMP_mean",
     "CC_mean",
-    "EQL_mean",
-    "EQT_mean",
 ]
 
+# Referent-indexed mapping: every metric maps to the truth-maker it is measured
+# against. FF/CL/model-causality/coherence all share the f-referent and collapse
+# into FAITH (they are not mutually dissociable here); GINI is the only PARS
+# metric; SENS/LIPS/STAB are ROB. CA_mean and CC_mean are kept in the pool as
+# FAITH candidates — the framework demotes them by Independence/Dissociability
+# rather than by hand.
 METRIC_TO_PROPS = {
-    "AOPC_mean": {"FF"},
-    "INFD_mean": {"FF"},
-    "COMP_mean": {"FF", "CL"},
-    "SENS_mean": {"RB"},
-    "LIPS_mean": {"RB"},
-    "STAB_mean": {"RB"},
-    "GINI_mean": {"PM", "CL"},
-    "CA_mean": {"CA"},
-    "CC_mean": {"CC"},
-    "EQL_mean": {"FA"},
-    "EQT_mean": {"FA"},
+    "AOPC_mean": {"FAITH"},
+    "INFD_mean": {"FAITH"},
+    "COMP_mean": {"FAITH"},
+    "SENS_mean": {"ROB"},
+    "LIPS_mean": {"ROB"},
+    "STAB_mean": {"ROB"},
+    "GINI_mean": {"PARS"},
+    "CA_mean": {"FAITH"},
+    "CC_mean": {"FAITH"},
 }
+# REMOVED: "EQL_mean" / "EQT_mean" (Fairness via Gini-by-group, W1 distance)
+#   Reason: not a genuine explanation-dependent fairness metric. The authentic
+#   González-Sendino et al. (2025) Equality/Equity metric is a *model* audit
+#   (computed from predictions by group, constant across explainers), so it
+#   cannot rank XAI methods. FA is retained as a declared open axiom (a coverage
+#   gap), not as a measured property.
+#
 # REMOVED: "CAA_mean" (Counterfactual Attribution Agreement)
 #   Reason: Deprecated and classification-only (D2 only).
 #   Replacement: CA_mean (CausalAlign) provides regression-compatible causality.
@@ -107,9 +126,10 @@ METRIC_TO_PROPS = {
 #   Computed in NB02 for gradient methods (IG/SG/DL) and, via model-agnostic
 #   randomization wrappers, for LIME and KernelSHAP on the MLP models (f1/f2) —
 #   5 of 6 methods per MLP context. TreeSHAP/XGBoost (f3) remain NaN: trees have
-#   no weights to Gaussian-randomize.
+#   no weights to Gaussian-randomize. Its referent is f's parameters, so it is a
+#   faithfulness facet (FAITH), not a separate axis.
 
 # All metrics that can be evaluated (used by informativeness axiom validation)
 VALID_METRICS = set(HIGHER_BETTER) | set(LOWER_BETTER) | set(METRIC_TO_PROPS.keys())
-PROPERTIES_MEASURED = {"FF", "CA", "PM", "CL", "RB", "FA", "CC"}
-PROPERTIES_OPEN = {"CR", "TR", "CT"}
+PROPERTIES_MEASURED = {"FAITH", "PARS", "ROB"}
+PROPERTIES_OPEN = {"FA", "CR", "TR", "CT", "CAUSAL"}

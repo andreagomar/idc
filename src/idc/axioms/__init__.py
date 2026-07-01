@@ -40,8 +40,11 @@ from idc.axioms.coverage import (
 from idc.axioms.dissociability import (
     compute_metric_dissociability_l2,
     compute_metric_pairwise_dependence,
+    compute_setwise_dissociability,
     dis_matrix,
     is_dissociable,
+    score_cols_from_matrix,
+    setwise_dcor,
 )
 
 # Greedy algorithm
@@ -78,6 +81,9 @@ __all__ = [
     "dis_matrix",
     "compute_metric_pairwise_dependence",
     "compute_metric_dissociability_l2",
+    "compute_setwise_dissociability",
+    "setwise_dcor",
+    "score_cols_from_matrix",
     # Coverage
     "metric_satisfied",
     "compute_coverage",

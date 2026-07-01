@@ -32,13 +32,18 @@ idc/
 │   ├── data.py           # Dataset loaders (D1, D2)
 │   ├── models.py         # MLP architectures + loading utilities
 │   ├── xplainers.py      # Attribution method wrappers
-│   ├── axioms.py         # Informativeness, independence, dissociability, coverage
-│   ├── suite.py          # Greedy minimal metric suite selection
+│   ├── axioms/           # IDC requirements (package)
+│   │   ├── informativeness.py # Health check / degeneracy flags
+│   │   ├── independence.py    # Distance-correlation independence
+│   │   ├── dissociability.py  # Pairwise Spearman / dCor / MI redundancy
+│   │   ├── coverage.py        # Axiom coverage scoring
+│   │   └── greedy.py          # Greedy minimal metric suite selection
 │   └── metrics/
 │       ├── fidelity.py   # AOPC, Infidelity, Completeness
 │       ├── robustness.py # Sensitivity-N, Local Lipschitz, Stability Rank
-│       ├── sparsity.py   # Gini index, Sufficiency
-│       ├── causality.py  # Counterfactual Attribution Agreement (CAA)
+│       ├── sparsity.py   # Gini index
+│       ├── causality.py  # Causal Alignment (CA); CAA/DFS kept as reference
+│       ├── coherence.py  # Coherence via Sanity Check (CC)
 │       ├── fairness.py   # Group fairness metrics (EQL, EQT)
 │       └── pairwise.py   # Rank disagreement, Mutual information
 ├── tests/                # pytest unit tests
@@ -50,6 +55,7 @@ idc/
 │   ├── 05_meta_evaluation.ipynb
 │   ├── 06_sensitivity.ipynb
 │   └── 99_quantus_validation_layer.ipynb
+├── xample/               # Standalone worked example (mock data + runnable script)
 ├── artifacts/            # Serialized models, splits, metric scores, figures
 ├── pyproject.toml
 └── uv.lock
@@ -63,7 +69,7 @@ idc/
 | :--- | :--- | :--- |
 | `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP x2, XGBoost x1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
 | `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, TreeSHAP, and random baseline (RND) over N=150 sampled instances. |
-| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Sufficiency, CAA, EQL, EQT; pairwise Rank-Disagreement and Mutual Information. |
+| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Causal Alignment (CA), Coherence (CC), EQL, EQT; pairwise Rank-Disagreement and Mutual Information. |
 | `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method; greedily select minimal method suite per context. |
 | `05_meta_evaluation.ipynb` | Meta-evaluation | Apply IDC framework to metrics-as-subjects: identify redundant metrics, prove naive fidelity-only suite fails coverage, derive the minimal metric suite. |
 | `06_sensitivity.ipynb` | Sensitivity | Parameter sweeps (λ_D, λ_I, τ_health), 2D grid search, bootstrap stability (B=500). |
@@ -76,13 +82,16 @@ idc/
 | Code | Property | Metrics |
 | :--- | :--- | :--- |
 | FF | Functional Fidelity | AOPC, Infidelity, Completeness |
-| CL | Completeness | Completeness |
+| CL | Completeness | Completeness, Gini index |
 | RB | Robustness | Sensitivity-N, Local Lipschitz, Stability Rank |
-| PM | Parsimony | Gini index, Sufficiency |
-| CA | Causality / Counterfactuals | Counterfactual Attribution Agreement (CAA) |
+| PM | Parsimony | Gini index |
+| CA | Causality / Counterfactuals | Causal Alignment (CA) |
+| CC | Coherence | Sanity Check (CC) |
 | FA | Fairness | Group equality (EQL), Group equity (EQT) |
 
-Open gaps (no implemented metric): Coherence (CC), Comprehensibility (CR), Transparency (TR), Contrastivity (CT).
+Open gaps (no implemented metric): Comprehensibility (CR), Transparency (TR), Contrastivity (CT).
+
+Partial coverage caveats: **CC** is computed for gradient methods only (IG/SG/DL) plus randomization wrappers for LIME/KS on the MLPs — NaN for TreeSHAP; **FA** (EQL/EQT) is computable only on D2, the dataset with protected attributes.
 
 ---
 
@@ -94,30 +103,31 @@ Only 1 of 11 metrics (LIPS) has an independence score above 0.5. Most redundant 
 
 | Pair | \|ρ\| Spearman | Notes |
 | :--- | :--- | :--- |
-| CAA – GINI | 0.949 | Parsimony and causal alignment co-occur empirically |
 | AOPC – EQT | 0.913 | Faithfulness and fairness rank methods identically |
 | COMP – INFD | 0.906 | Two faithfulness metrics, different formulas |
+| CC – GINI | 0.900 | Coherence and parsimony co-occur empirically |
 | EQL – EQT | 0.890 | Two fairness metrics |
 
 This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = -1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
 
 ### 2. More metrics ≠ more coverage
 
-The naive suite `{AOPC, INFD, COMP}` — three fidelity metrics — covers only **FF** and **CL** (0.33 coverage score). It leaves CA, FA, PM, and RB entirely unmeasured. This failure is structural: no threshold or weighting change can make a fidelity-only suite cover non-fidelity properties.
+The naive suite `{AOPC, INFD, COMP}` — three fidelity metrics — covers only **FF** and **CL** (0.286 coverage score, 2/7). It leaves CA, CC, FA, PM, and RB entirely unmeasured. This failure is structural: no threshold or weighting change can make a fidelity-only suite cover non-fidelity properties.
 
-### 3. Minimal valid metric suite: `{CAA, COMP, EQL, GINI, LIPS}`
+### 3. Minimal valid metric suite: `{CA, CC, EQL, GINI, INFD, LIPS}`
 
-Five metrics achieving full coverage of all six measurable properties:
+Six metrics achieving full coverage of all seven measurable properties (Ind_mean = 0.221, Dis_rate = 0.667, Cov = 1.0):
 
 | Metric | Property |
 | :--- | :--- |
-| COMP | FF + CL |
+| GINI | PM + CL |
+| INFD | FF |
 | LIPS | RB |
-| GINI | PM |
+| CA | CA |
+| CC | CC |
 | EQL | FA |
-| CAA | CA |
 
-**Stability:** The core trio `{CAA, COMP, GINI}` appears in 100% of 500 bootstrap replicas. The full suite appears in 45% of replicas; all 500 achieve full coverage (Cov = 1.0). The suite is invariant to λ_D across the entire tested range and to λ_I ≥ 0.25.
+**Stability:** The core metrics `{CA, CC, GINI}` appear in 100% of 500 bootstrap replicas (LIPS in 94%); EQL and EQT alternate (~0.47 / 0.53) as interchangeable fairness metrics. The exact base suite is invariant across the full λ_D × λ_I grid (20/20 cells) and all tested λ_I values; it shifts only under the strictest health thresholds (τ_health ≥ 0.67), where LIPS/EQL drop out as degenerate and SENS/EQT take their place — still at Cov = 1.0.
 
 ### 4. Standard toolkits fail on tabular regression
 
@@ -132,36 +142,41 @@ Four of seven Quantus metrics are degenerate on tabular regression data:
 
 ### 5. Method suite: context-dependent selection is necessary
 
-Full axiom coverage is achieved in **4 of 6 contexts**. No single fixed method suite works universally:
+Full axiom coverage is achieved in **5 of 6 contexts** (only D1 · f2 falls short). No single fixed method works across all contexts:
 
 | Context | Minimal suite | Families covered | Full coverage |
 | :--- | :--- | :--- | :--- |
-| D1 · f1 (MLP) | DL + LIME | Fidelity, Robustness, Sparsity | Yes |
-| D1 · f2 (MLP) | KS | Fidelity, Sparsity | No |
-| D1 · f3 (XGBoost) | TS | Fidelity, Robustness | Yes |
+| D1 · f1 (MLP) | DL | Fidelity, Robustness, Sparsity | Yes |
+| D1 · f2 (MLP) | DL | Fidelity, Sparsity | No |
+| D1 · f3 (XGBoost) | TS | Fidelity, Robustness, Sparsity | Yes |
 | D2 · f1 (MLP) | LIME | Robustness, Sparsity | Yes |
-| D2 · f2 (MLP) | KS + LIME | Robustness, Sparsity | Yes |
-| D2 · f3 (XGBoost) | TS | Fidelity, Robustness | No |
+| D2 · f2 (MLP) | LIME | Robustness, Sparsity | Yes |
+| D2 · f3 (XGBoost) | TS | Fidelity, Robustness, Sparsity | Yes |
 
 **Method ranking** (averaged over all applicable contexts):
 
 | Method | Ind\_rate | Dis\_rate | Suite\_rate |
 | :--- | :--- | :--- | :--- |
-| KS (KernelSHAP) | 1.000 | 0.833 | 0.333 |
-| LIME | 0.333 | 1.000 | 0.500 |
-| DL (DeepLIFT) | 0.750 | 0.500 | 0.167 |
+| KS (KernelSHAP) | 1.000 | 0.833 | 0.000 |
+| LIME | 0.667 | 1.000 | 0.333 |
+| DL (DeepLIFT) | 0.750 | 0.500 | 0.333 |
 | TS (TreeSHAP) | 0.000 | 1.000 | 0.333 |
 | RND (random) | 0.333 | 1.000 | 0.000 |
 | IG | 0.250 | 0.250 | 0.000 |
 | SG (SmoothGrad) | 0.000 | 0.500 | 0.000 |
 
-LIME is the most versatile method (highest Suite\_rate, Dis\_rate = 1.0). KS is the most independent. TS is the recommended method for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
+DL, LIME, and TS each enter the minimal suite in 2 of 6 contexts (Suite\_rate = 0.333); KS, despite maximal independence (Ind\_rate = 1.0), never does. LIME is the most dissociable (Dis\_rate = 1.0) and carries the D2 contexts; TS is the reliable choice for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
 
 ---
 
-## CAA: Counterfactual Attribution Agreement
+## CA and CC: Two Metrics Introduced in This Work
 
-A novel metric introduced in this framework. For each instance xᵢ, it finds the nearest real test-set instance with a **different predicted class** (data-anchored counterfactual x\_cf), then computes Spearman(|φᵢ|, |x\_cf - xᵢ|). High CAA means the attribution correctly identifies the features that distinguish the instance from its nearest opposite-class neighbor. This avoids generating synthetic counterfactuals and is guaranteed to be in-distribution.
+Two preliminary metrics are introduced to operationalize the epistemic-logical axioms. They are offered as examples of how to define and wire in new metrics — practitioners may replace them with more sophisticated causal or coherence measures and update the mapping accordingly.
+
+- **CA — Causal Alignment** (`causal_alignment`, active). Intervention-based and regression-compatible: for each feature it computes the model-output change when that feature is replaced by its baseline, then takes Spearman(|φ|, |intervention effects|). High CA means the attribution ranks features by how much the model actually depends on them.
+- **CC — Coherence** (`sanity_check`). Compares attributions from the original model against a fully randomized counterpart via Spearman(|φ_real|, |φ_rand|). Low correlation indicates the explanation genuinely depends on the trained model rather than being coincidental structure.
+
+> Reference-only (not wired into the matched experiment): `counterfactual_attribution_agreement` (CAA) and `decision_flip` (DFS) are classification-only and retained in `causality.py` to document the design space. The deprecated CAA was replaced by CA, which scores both regression (D1) and classification (D2).
 
 ---
 
@@ -203,7 +218,7 @@ from idc.data import load_d1, load_d2
 from idc.models import load_mlp
 from idc.xplainers import attribute_ig
 from idc.metrics.fidelity import aopc
-from idc.metrics.causality import counterfactual_attribution_agreement
+from idc.metrics.causality import causal_alignment
 from idc.axioms import metric_is_informative, compute_coverage, greedy_minimal_suite
 
 # Load data and model

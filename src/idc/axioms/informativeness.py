@@ -3,9 +3,25 @@
 # Author: Andrea G. Martinez (andrea.gmartinez@alumnos.upm.es)
 
 """
-Informativeness axiom: checking if metrics have meaningful signal.
-A metric is informative when it has sufficient spread and is not dominated
-by the RND (random) baseline.
+Informativeness axiom (admission gate): a *strictly unary* check that a single
+metric carries usable signal, evaluated from that metric's own scores and the
+random (RND) baseline alone -- never from other metrics.
+
+Two conditions (the operationalisation of H(mu) > 0):
+  C1 variability    : the metric has non-degenerate spread over the real
+                      methods (fails as 'collapsed' or 'no_spread').
+  C2 discrimination : the metric separates real explanations from RND
+                      (fails as 'rnd_leads').
+
+Informativeness deliberately says nothing about how a metric relates to the
+*other* metrics in the pool. "Does this metric add information the others
+lack?" is complementarity -- that is Dissociability's job (set-wise), not this
+gate's. Keeping Informativeness unary is what lets Independence (pairwise) and
+Dissociability (set-wise) carve the relational space without overlap.
+
+Note: C2 is currently a binary check that flags only the strongest failure --
+RND ranking at or above the best real method. A graded effect-size variant
+(e.g. Cohen's d of real vs. RND) is left as a future enhancement.
 """
 
 from typing import Hashable
@@ -78,8 +94,10 @@ def metric_is_informative(
 ) -> tuple[bool, str]:
     """
     Check whether a metric has meaningful signal within a single (D, f) group.
-    A metric is considered degenerate - and therefore non-informative - under
-    any of three conditions:
+    This is the *unary* admission gate: it reads only this metric's own column
+    and the RND baseline, never any other metric. A metric is degenerate - and
+    therefore non-informative - under any of three conditions (C1 variability:
+    'collapsed'/'no_spread'; C2 discrimination: 'rnd_leads'):
 
     - ``'collapsed'``  : std of non-RND values < ``informative_eps``.
     - ``'no_spread'``  : max - min of non-RND values < ``informative_eps``.

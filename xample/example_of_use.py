@@ -5,207 +5,140 @@
 """
 Example: Using the Greedy Algorithm for Metric Suite Selection
 
-This script demonstrates the complete workflow for using the IDC framework's
-greedy algorithm to select an optimal minimal suite of metrics for evaluating
-XAI methods.
+Demonstrates the IDC framework end-to-end on mock metric scores:
 
-WORKFLOW:
-  1. User defines: model, dataset, XAI methods, candidate metrics
-  2. Compute: metric scores by running metrics on method explanations
-  3. Axioms: compute Level-2 independence & dissociability from metric scores
-  4. Greedy: select minimal metric suite that covers all properties
-  5. Output: recommended suite + visualizations
+  1. User provides metric scores (here: a mock score matrix).
+  2. Compute Level-2 axiom scores:
+       - Independence  : pairwise ``1 - max_j dCor(mu, mu_j)``.
+       - Dissociability: set-wise ``1 - dCor(mu, rest)``.
+  3. Greedy: select the minimal metric suite covering all measurable referents.
+  4. Output: recommended suite + a two-panel Independence / Dissociability view.
 
-KEY INSIGHT:
-  The greedy algorithm selects METRICS (for evaluation), NOT METHODS (for explanation).
-  - User chooses which XAI methods to use (e.g., IG, LIME, etc.)
-  - Greedy algorithm picks which METRICS to use to evaluate those methods
+KEY INSIGHT
+  The greedy selects METRICS (for evaluation), not METHODS (for explanation).
+  Every metric maps to a *referent* (FAITH, PARS, ROB). Coverage needs one metric
+  per referent, so healthy-but-redundant metrics (several faithfulness metrics)
+  are demoted -- the suite keeps one per referent.
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
 
-from src.idc.axioms.dissociability import compute_metric_pairwise_dependence
-from src.idc.axioms.greedy import evaluate_suite, greedy_minimal_suite
+from idc.axioms import (
+    compute_metric_independence_l2,
+    compute_setwise_dissociability,
+    coverage,
+    coverage_score,
+    evaluate_suite,
+    greedy_minimal_suite,
+)
+from idc.axioms.dissociability import score_cols_from_matrix
+from idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
 
-# Import IDC framework components
-from src.idc.axioms.independence import compute_metric_independence_l2
-from src.idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
+# Metrics available in the demonstration pool, grouped by referent.
+#   FAITH: AOPC, INFD, COMP, CA, CC   PARS: GINI   ROB: SENS, LIPS, STAB
+METRIC_NAMES = [
+    "AOPC_mean",
+    "INFD_mean",
+    "COMP_mean",
+    "SENS_mean",
+    "LIPS_mean",
+    "STAB_mean",
+    "GINI_mean",
+    "CA_mean",
+    "CC_mean",
+]
 
 
-def create_mock_metrics_results(
-    n_instances: int = 150,
-    n_metrics: int = 11,
-    seed: int = 42,
-) -> pd.DataFrame:
+def create_mock_metrics_results(n_instances: int = 150, seed: int = 42) -> pd.DataFrame:
     """
-    Create mock metric scores for demonstration.
-
-    In real use:
-      - Run your model on dataset with XAI methods
-      - Compute metrics on the attributions
-      - Aggregate into this format
-
-    Args:
-        n_instances: Number of test instances
-        n_metrics: Number of candidate metrics
-        seed: Random seed for reproducibility
-
-    Returns:
-        DataFrame with shape (n_instances, n_metrics) of metric scores
+    Create standardized mock metric scores with a realistic redundancy structure:
+    a correlated faithfulness cluster, a correlated robustness cluster, and a few
+    near-independent metrics. In real use these columns are the per-instance
+    metric scores computed on your XAI attributions.
     """
     rng = np.random.RandomState(seed)
+    n = len(METRIC_NAMES)
+    m = np.zeros((n_instances, n))
 
-    metric_names = [
-        "AOPC_adj",
-        "INFD_mean",
-        "COMP_mean",
-        "SENS_mean",
-        "LIPS_mean",
-        "STAB_mean",
-        "GINI_mean",
-        "CA_mean",
-        "CC_mean",
-        "EQL_mean",
-        "EQT_mean",
-    ]
+    # Faithfulness cluster (FAITH): AOPC, INFD, COMP -- highly correlated
+    ff = rng.normal(0.75, 0.15, n_instances)
+    m[:, 0] = ff
+    m[:, 1] = ff + rng.normal(0, 0.08, n_instances)
+    m[:, 2] = ff + rng.normal(0, 0.08, n_instances)
 
-    # Create correlated mock data (realistic metric structure)
-    score_matrix = np.zeros((n_instances, len(metric_names)))
+    # Robustness cluster (ROB): SENS, LIPS, STAB -- highly correlated
+    rb = rng.normal(0.70, 0.20, n_instances)
+    m[:, 3] = rb
+    m[:, 4] = rb + rng.normal(0, 0.10, n_instances)
+    m[:, 5] = rb + rng.normal(0, 0.10, n_instances)
 
-    # Fidelity cluster (FF): AOPC, INFD, COMP — highly correlated
-    ff_base = rng.normal(0.75, 0.15, n_instances)
-    score_matrix[:, 0] = np.clip(ff_base, 0, 1)  # AOPC
-    score_matrix[:, 1] = np.clip(
-        ff_base + rng.normal(0, 0.08, n_instances), 0, 1
-    )  # INFD
-    score_matrix[:, 2] = np.clip(
-        ff_base + rng.normal(0, 0.08, n_instances), 0, 1
-    )  # COMP
+    # Near-independent metrics: GINI (PARS), CA and CC (FAITH facets)
+    m[:, 6] = rng.uniform(0, 1, n_instances)  # GINI
+    m[:, 7] = rng.uniform(0.3, 0.9, n_instances)  # CA
+    m[:, 8] = rng.uniform(0.0, 0.5, n_instances)  # CC
 
-    # Robustness cluster (RB): SENS, LIPS, STAB — highly correlated
-    rb_base = rng.normal(0.70, 0.20, n_instances)
-    score_matrix[:, 3] = np.clip(rb_base, 0, 1)  # SENS
-    score_matrix[:, 4] = np.clip(
-        rb_base + rng.normal(0, 0.10, n_instances), 0, 1
-    )  # LIPS
-    score_matrix[:, 5] = np.clip(
-        rb_base + rng.normal(0, 0.10, n_instances), 0, 1
-    )  # STAB
-
-    # Independent metrics: GINI, CA, CC, EQL, EQT
-    score_matrix[:, 6] = rng.uniform(0, 1, n_instances)  # GINI (parsimony)
-    score_matrix[:, 7] = rng.uniform(0.3, 0.9, n_instances)  # CA (causality)
-    score_matrix[:, 8] = rng.uniform(0.0, 0.5, n_instances)  # CC (coherence)
-    score_matrix[:, 9] = rng.uniform(0.5, 1, n_instances)  # EQL (fairness)
-    score_matrix[:, 10] = rng.uniform(0.5, 1, n_instances)  # EQT (fairness)
-
-    # Standardize for independence computation
-    score_matrix = (score_matrix - score_matrix.mean(axis=0)) / (
-        score_matrix.std(axis=0) + 1e-8
-    )
-
-    return pd.DataFrame(score_matrix, columns=metric_names)
+    # Standardize (Level-2 analysis expects zero-mean/unit-variance columns).
+    m = (m - m.mean(axis=0)) / (m.std(axis=0) + 1e-8)
+    return pd.DataFrame(m, columns=METRIC_NAMES)
 
 
 def compute_axiom_scores(
     metrics_df: pd.DataFrame,
     tau_ind: float = 0.5,
     tau_dis: float = 0.5,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
     """
-    Compute Level-2 axiom scores from metric scores.
-
-    This is the bridge between "raw metrics on methods" and "greedy algorithm inputs".
-
-    Args:
-        metrics_df: (n_instances, n_metrics) DataFrame of metric scores
-        tau_ind: Independence threshold (default 0.5)
-        tau_dis: Dissociability threshold (default 0.5)
+    Bridge from raw metric scores to greedy inputs (choice A: fully dCor).
 
     Returns:
-        (df_ind, df_pairs): Independence and dissociability DataFrames with standardized column names
+        df_ind    : DataFrame[metric, Ind_score] with pairwise dCor independence.
+        score_cols: dict short-name -> standardized column, for set-wise
+                    dissociability inside the greedy.
     """
     print("\n" + "=" * 70)
-    print("STEP 1: COMPUTE LEVEL-2 AXIOM SCORES")
+    print("STEP 1: COMPUTE LEVEL-2 AXIOM SCORES (dCor)")
     print("=" * 70)
 
     score_matrix = metrics_df.values
     metric_names = metrics_df.columns.tolist()
 
-    # Compute metric independence (Level-2)
-    print(f"\n1a. Computing metric independence (dCor-based)...")
     df_ind = compute_metric_independence_l2(
-        score_matrix=score_matrix,
-        metric_names=metric_names,
-        tau_ind=tau_ind,
-    )
-    print(f"    ✓ Computed independence for {len(df_ind)} metrics")
-    print(f"\n    Top 3 independent metrics:")
-    for _, row in df_ind.head(3).iterrows():
-        print(
-            f"      - {row['metric']:12s}: Ind_score={row['ind_score']:.3f}, "
-            f"max_dCor={row['max_dcor']:.3f}"
-        )
+        score_matrix, metric_names, tau_ind=tau_ind
+    )[["metric", "ind_score"]].rename(columns={"ind_score": "Ind_score"})
+    print("\n1a. Independence (pairwise 1 - max dCor):")
+    for _, r in df_ind.sort_values("Ind_score", ascending=False).head(3).iterrows():
+        print(f"      {r['metric']:12s}  Ind_score={r['Ind_score']:.3f}")
 
-    # Compute metric dissociability (Level-2)
-    print(f"\n1b. Computing metric dissociability (pairwise)...")
-    df_pairs = compute_metric_pairwise_dependence(
-        score_matrix=score_matrix,
-        metric_names=metric_names,
-        tau_dis=tau_dis,
-    )
-    print(f"    ✓ Computed {len(df_pairs)} metric pairs")
-    print(f"\n    Top 3 most dissociable pairs:")
-    for _, row in df_pairs.head(3).iterrows():
-        print(
-            f"      - {row['metric_A']:8s} <-> {row['metric_B']:8s}: "
-            f"dCor={row['dcor_val']:.3f}, dissociable={row['dissociable']}"
-        )
+    df_dis = compute_setwise_dissociability(score_matrix, metric_names, tau_dis=tau_dis)
+    print("\n1b. Dissociability (set-wise 1 - dCor(mu, rest)):")
+    for _, r in df_dis.head(3).iterrows():
+        print(f"      {r['metric']:12s}  dis_score={r['dis_score']:.3f}")
 
-    # Rename columns to standardized names for compatibility with greedy algorithm
-    df_ind = df_ind.rename(columns={"ind_score": "Ind_score"})
-    df_pairs = df_pairs.rename(
-        columns={"metric_A": "mA", "metric_B": "mB", "dcor_val": "abs_rho"}
-    )
-
-    return df_ind, df_pairs
+    score_cols = score_cols_from_matrix(score_matrix, metric_names)
+    return df_ind, score_cols
 
 
 def run_greedy_selection(
     df_ind: pd.DataFrame,
-    df_pairs: pd.DataFrame,
+    score_cols: dict[str, np.ndarray],
     healthy_pool: list[str],
     lambda_D: float = 1.0,
     lambda_I: float = 0.5,
 ) -> tuple[set[str], set[str], set[str], list[dict]]:
-    """
-    Run the greedy algorithm to select minimal metric suite.
-
-    Args:
-        df_ind: Metric independence scores (columns: metric, Ind_score)
-        df_pairs: Metric pair correlations (columns: mA, mB, abs_rho)
-        healthy_pool: Candidate metrics
-        lambda_D: Dissociability weight
-        lambda_I: Independence weight
-
-    Returns:
-        (suite, covered, gaps, trace): Selection results
-    """
+    """Run the greedy to select the minimal metric suite."""
     print("\n" + "=" * 70)
-    print("STEP 3: GREEDY METRIC SUITE SELECTION")
+    print("STEP 2: GREEDY METRIC SUITE SELECTION")
     print("=" * 70)
-    print(f"\nHyperparameters:")
-    print(f"  λ_D (dissociability weight) = {lambda_D}")
-    print(f"  λ_I (independence weight) = {lambda_I}")
-    print(f"\nTarget properties to cover: {PROPERTIES_MEASURED}")
-    print(f"\nSelection trace:\n")
+    print(
+        f"\n  lambda_D (dissociability) = {lambda_D}  |  lambda_I (independence) = {lambda_I}"
+    )
+    print(f"  Target referents: {sorted(PROPERTIES_MEASURED)}\n")
 
     suite, covered, gaps, trace = greedy_minimal_suite(
         df_ind=df_ind,
-        df_pairs=df_pairs,
+        score_cols=score_cols,
         target_props=PROPERTIES_MEASURED,
         healthy_pool=healthy_pool,
         lambda_D=lambda_D,
@@ -214,242 +147,131 @@ def run_greedy_selection(
         verbose=True,
     )
 
-    print(f"\n" + "-" * 70)
-    print(f"RESULT: Minimal suite of {len(suite)} metrics selected")
-    print(f"  Suite: {{{', '.join(m.replace('_mean', '') for m in sorted(suite))}}}")
-    print(f"  Coverage: {len(covered)}/{len(PROPERTIES_MEASURED)} properties")
+    print("\n" + "-" * 70)
+    print(f"RESULT: minimal suite of {len(suite)} metrics")
+    print(f"  Suite:    {{{', '.join(m.replace('_mean', '') for m in sorted(suite))}}}")
+    print(f"  Coverage: {len(covered)}/{len(PROPERTIES_MEASURED)} referents")
     if gaps:
-        print(f"  ⚠ Gaps: {gaps}")
+        print(f"  Gaps:     {gaps}")
     print("-" * 70)
-
     return suite, covered, gaps, trace
 
 
 def evaluate_selected_suite(
     suite: set[str],
     df_ind: pd.DataFrame,
-    df_pairs: pd.DataFrame,
+    score_cols: dict[str, np.ndarray],
 ) -> dict:
-    """
-    Evaluate the selected suite on quality metrics.
-
-    Args:
-        suite: Selected metric suite
-        df_ind: Metric independence scores
-        df_pairs: Metric pair correlations
-
-    Returns:
-        Evaluation dict with Ind_mean, Dis_rate, etc.
-    """
+    """Report Ind_mean / Dis_rate for the selected suite."""
     print("\n" + "=" * 70)
-    print("STEP 4: SUITE QUALITY EVALUATION")
+    print("STEP 3: SUITE QUALITY EVALUATION")
     print("=" * 70)
 
-    eval_result = evaluate_suite(
-        suite=suite,
-        df_ind=df_ind,
-        df_pairs=df_pairs,
-        tau_dis=0.5,
+    ev = evaluate_suite(suite, df_ind, score_cols, tau_dis=0.5)
+    print(f"\n  Metrics:  {ev['metrics']}")
+    print(f"  Size:     {ev['size']}")
+    print(f"  Ind_mean: {ev['Ind_mean']:.3f}")
+    if ev["Dis_rate"] is not None:
+        print(f"  Dis_rate: {ev['Dis_rate']:.3f}")
+    cov = coverage(suite, METRIC_TO_PROPS) & PROPERTIES_MEASURED
+    print(
+        f"  Cov_score: {coverage_score(suite, METRIC_TO_PROPS, PROPERTIES_MEASURED):.2f} "
+        f"({sorted(cov)})"
     )
-
-    print(f"\nSuite evaluation:")
-    print(f"  Metrics: {eval_result['metrics']}")
-    print(f"  Size: {eval_result['size']}")
-    print(f"  Ind_mean (avg independence): {eval_result['Ind_mean']:.3f}")
-    if eval_result["Dis_rate"] is not None:
-        print(f"  Dis_rate (dissociable pairs): {eval_result['Dis_rate']:.3f}")
-
-    return eval_result
+    return ev
 
 
 def visualize_results(
     metrics_df: pd.DataFrame,
     df_ind: pd.DataFrame,
-    df_pairs: pd.DataFrame,
     suite: set[str],
 ) -> None:
-    """
-    Create visualizations: independence heatmap and dissociability matrix.
-
-    Args:
-        metrics_df: Metric scores
-        df_ind: Independence scores
-        df_pairs: Pair correlations
-        suite: Selected suite
-    """
+    """Two panels: per-metric Independence and set-wise Dissociability."""
     print("\n" + "=" * 70)
-    print("STEP 5: VISUALIZATIONS")
+    print("STEP 4: VISUALIZATION")
     print("=" * 70)
 
-    fig, axes = plt.subplots(1, 2, figsize=(16, 6))
-
-    # Plot 1: Independence scores
-    ax = axes[0]
-    df_ind_sorted = df_ind.sort_values("Ind_score", ascending=True)
-    colors = ["#2ecc71" if x else "#e74c3c" for x in df_ind_sorted["is_independent"]]
-    suite_short = {m.replace("_mean", "") for m in suite}
-    colors = [
-        "#f39c12" if m in suite_short else c
-        for m, c in zip(df_ind_sorted["metric"], colors)
-    ]
-
-    ax.barh(range(len(df_ind_sorted)), df_ind_sorted["Ind_score"], color=colors)
-    ax.set_yticks(range(len(df_ind_sorted)))
-    ax.set_yticklabels(df_ind_sorted["metric"])
-    ax.set_xlabel("Independence Score (1 - max dCor)")
-    ax.set_title(
-        "Metric Independence (Level-2)\n✓Green: Independent | ✗Red: Dependent | ★Orange: In Suite"
-    )
-    ax.set_xlim([0, 1])
-    ax.axvline(x=0.5, color="gray", linestyle="--", alpha=0.5, label="τ_ind=0.5")
-    ax.legend()
-    ax.grid(axis="x", alpha=0.3)
-
-    # Plot 2: Dissociability matrix (correlation heatmap)
-    ax = axes[1]
+    score_matrix = metrics_df.values
     metric_names = metrics_df.columns.tolist()
-    n_metrics = len(metric_names)
+    df_dis = compute_setwise_dissociability(score_matrix, metric_names)
+    suite_short = {m.replace("_mean", "") for m in suite}
 
-    # Build correlation matrix from df_pairs
-    corr_matrix = np.eye(n_metrics)
-    pair_lookup = {
-        (m1.replace("_mean", ""), m2.replace("_mean", "")): v
-        for _, (m1, m2, v) in df_pairs[["mA", "mB", "abs_rho"]].iterrows()
-    }
-    pair_lookup.update({(m2, m1): v for (m1, m2), v in pair_lookup.items()})
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
 
-    for i, m1 in enumerate(metric_names):
-        for j, m2 in enumerate(metric_names):
-            key = (m1.replace("_mean", ""), m2.replace("_mean", ""))
-            corr_matrix[i, j] = pair_lookup.get(key, 1.0 if i == j else 0.0)
-
-    sns.heatmap(
-        corr_matrix,
-        xticklabels=[m.replace("_mean", "") for m in metric_names],
-        yticklabels=[m.replace("_mean", "") for m in metric_names],
-        annot=True,
-        fmt=".2f",
-        cmap="RdYlGn_r",
-        vmin=0,
-        vmax=1,
-        ax=ax,
-        cbar_kws={"label": "Distance Correlation (dCor)"},
-    )
-    ax.set_title("Metric Dissociability (Pairwise dCor)\nLower = More Dissociable")
+    for ax, df_src, col, title, thr in [
+        (
+            axes[0],
+            df_ind.sort_values("Ind_score"),
+            "Ind_score",
+            "Independence (pairwise 1 - max dCor)",
+            0.5,
+        ),
+        (
+            axes[1],
+            df_dis.sort_values("dis_score"),
+            "dis_score",
+            "Dissociability (set-wise 1 - dCor(mu, rest))",
+            0.5,
+        ),
+    ]:
+        labels = [m.replace("_mean", "") for m in df_src["metric"]]
+        colors = ["#f39c12" if lb in suite_short else "#3498db" for lb in labels]
+        ax.barh(range(len(df_src)), df_src[col], color=colors)
+        ax.set_yticks(range(len(df_src)))
+        ax.set_yticklabels(labels)
+        ax.axvline(thr, color="gray", linestyle="--", alpha=0.6, label="tau=0.5")
+        ax.set_xlim(0, 1)
+        ax.set_title(title + "\n(orange = in selected suite)")
+        ax.legend()
+        ax.grid(axis="x", alpha=0.3)
 
     plt.tight_layout()
     plt.savefig("example_greedy_selection.png", dpi=150, bbox_inches="tight")
-    print(f"\n✓ Saved visualization to 'example_greedy_selection.png'")
+    print("\n  saved 'example_greedy_selection.png'")
     plt.show()
 
 
-def main():
-    """
-    Complete example: from data to greedy selection to visualizations.
-    """
+def main() -> None:
     print("\n" + "=" * 70)
-    print("GREEDY ALGORITHM EXAMPLE: METRIC SUITE SELECTION")
+    print("IDC EXAMPLE: MINIMAL METRIC SUITE SELECTION")
     print("=" * 70)
-    print("\nQUICK PRIMER:")
-    print("  • User provides: model, dataset, XAI methods (e.g., IG, LIME)")
-    print("  • Greedy algorithm selects: best subset of METRICS to evaluate them")
-    print("  • Why? Comprehensive evaluation with minimal overhead")
-    print("  • How? Maximize property coverage + independence + dissociability")
 
-    # ========================================================================
-    # STEP 1: Create/load metric scores
-    # ========================================================================
-    print("\n" + "=" * 70)
-    print("SETUP: CREATING MOCK METRIC SCORES")
-    print("=" * 70)
-    print("\nIn real use:")
-    print("  1. Train your model on dataset")
-    print("  2. Generate explanations using XAI methods (IG, LIME, etc.)")
-    print("  3. Compute metrics (AOPC, GINI, etc.) on those explanations")
-    print("  4. Aggregate into metrics_df as shown below")
+    metrics_df = create_mock_metrics_results(n_instances=150)
+    print(f"\nMock metric scores: shape {metrics_df.shape}")
+    print(f"  Metrics: {', '.join(m.replace('_mean', '') for m in metrics_df.columns)}")
 
-    metrics_df = create_mock_metrics_results(n_instances=150, n_metrics=11)
-    print(f"\n✓ Created mock metric scores: shape {metrics_df.shape}")
-    print(f"  Metrics: {', '.join(metrics_df.columns)}")
-
-    # ========================================================================
-    # STEP 2: Compute axiom scores
-    # ========================================================================
-    df_ind, df_pairs = compute_axiom_scores(metrics_df, tau_ind=0.5, tau_dis=0.5)
-
-    # ========================================================================
-    # STEP 3: Use all metrics as candidate pool
-    # ========================================================================
+    df_ind, score_cols = compute_axiom_scores(metrics_df, tau_ind=0.5, tau_dis=0.5)
     healthy_pool = metrics_df.columns.tolist()
-    print("\n" + "=" * 70)
-    print("STEP 2: CANDIDATE METRIC POOL")
-    print("=" * 70)
-    print(f"\n✓ Using all {len(healthy_pool)} candidate metrics:")
-    print(f"  {', '.join(m.replace('_mean', '') for m in healthy_pool)}")
 
-    # ========================================================================
-    # STEP 4: Run greedy algorithm
-    # ========================================================================
     suite, covered, gaps, trace = run_greedy_selection(
-        df_ind=df_ind,
-        df_pairs=df_pairs,
-        healthy_pool=healthy_pool,
-        lambda_D=1.0,  # Dissociability weight (default)
-        lambda_I=0.5,  # Independence weight (default)
+        df_ind, score_cols, healthy_pool, lambda_D=1.0, lambda_I=0.5
     )
+    ev = evaluate_selected_suite(suite, df_ind, score_cols)
+    visualize_results(metrics_df, df_ind, suite)
 
-    # ========================================================================
-    # STEP 5: Evaluate suite quality
-    # ========================================================================
-    eval_result = evaluate_selected_suite(suite, df_ind, df_pairs)
-
-    # ========================================================================
-    # STEP 6: Visualize results
-    # ========================================================================
-    visualize_results(metrics_df, df_ind, df_pairs, suite)
-
-    # ========================================================================
-    # STEP 7: Output recommendations
-    # ========================================================================
     print("\n" + "=" * 70)
-    print("RECOMMENDATION FOR YOUR XAI EVALUATION")
+    print("RECOMMENDED MINIMAL SUITE")
     print("=" * 70)
-    print(f"\n✓ Use this minimal metric suite to evaluate your XAI methods:")
     for i, m in enumerate(sorted(suite), 1):
-        short = m.replace("_mean", "")
-        props = METRIC_TO_PROPS.get(m, set())
-        print(f"  {i}. {short:12s} → covers {props}")
-    print(f"\nThis {len(suite)}-metric suite:")
-    print(f"  • Covers all {len(PROPERTIES_MEASURED)} required XAI properties")
-    print(f"  • Independence: {eval_result['Ind_mean']:.3f}/1.0 (higher is better)")
-    print(f"  • Dissociability: {eval_result['Dis_rate']:.1%} pairs are independent")
-    print(f"  • Why? Reduces computational cost + avoids redundancy")
-
-    # ========================================================================
-    # HYPERPARAMETER SENSITIVITY
-    # ========================================================================
-    print("\n" + "=" * 70)
-    print("HYPERPARAMETER SENSITIVITY")
-    print("=" * 70)
-    print("\nYou can tune two hyperparameters:")
-    print("  λ_D: Weight on dissociability (prefer diverse metrics)")
-    print("    → λ_D=0.0: coverage only (fastest)")
-    print("    → λ_D=1.0: balanced (default)")
-    print("    → λ_D=5.0: heavily prefer dissociable metrics")
-    print("\n  λ_I: Weight on independence (prefer distinctive metrics)")
-    print("    → λ_I=0.0: ignore metric independence")
-    print("    → λ_I=0.5: mild preference (default)")
-    print("    → λ_I=2.0: strong preference for distinctive metrics")
-
-    print("\nExample: prioritize dissociability")
-    suite_diss, _, _, _ = run_greedy_selection(
-        df_ind=df_ind,
-        df_pairs=df_pairs,
-        healthy_pool=healthy_pool,
-        lambda_D=5.0,  # Higher dissociability weight
-        lambda_I=0.5,
+        print(
+            f"  {i}. {m.replace('_mean', ''):12s} -> covers {METRIC_TO_PROPS.get(m, set())}"
+        )
+    print(
+        f"\n  Covers all {len(PROPERTIES_MEASURED)} measurable referents "
+        f"({sorted(PROPERTIES_MEASURED)}) with {len(suite)} metrics."
     )
-    print(f"  Result: {', '.join(m.replace('_mean', '') for m in sorted(suite_diss))}")
+    print(f"  Ind_mean={ev['Ind_mean']:.3f}  Dis_rate={ev['Dis_rate']}")
+
+    print("\n" + "=" * 70)
+    print("HYPERPARAMETER NOTE")
+    print("=" * 70)
+    print(
+        "  Selection is lexicographic: coverage gain dominates, and lambda_D / lambda_I"
+    )
+    print(
+        "  only break ties among metrics covering the same referent. Raising lambda_D"
+    )
+    print("  prefers the more set-wise-dissociable metric for each referent slot.")
 
 
 if __name__ == "__main__":

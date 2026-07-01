@@ -13,7 +13,6 @@ dependencies = [
     "captum>=0.7",
     "shap>=0.44",
     "lime>=0.2",
-    "dice-ml>=0.11",
     "quantus>=0.5",
     "scikit-learn>=1.4",
     "xgboost>=2.0",
@@ -21,24 +20,10 @@ dependencies = [
     "numpy",
     "matplotlib",
     "seaborn",
+    "tabulate>=0.9",
     "tqdm",
     "dcor>=0.6",
     "scipy",
-]
-
-[project.optional-dependencies]
-dev = [
-    "black>=24.3",
-    "isort>=5.14",
-    "ruff>=0.0.314",
-    "mypy>=1.0",
-    "pre-commit>=4.4",
-    "pylint>=3.0",
-    # testing
-    "pytest>=7.0",
-    "pytest-cov>=4.0",
-    "pytest-mock>=3.0",
-    "tox>=4.8",
 ]
 
 [tool.black]
@@ -61,5 +46,15 @@ ignore_missing_imports = true
 
 [dependency-groups]
 dev = [
+    "black>=24.3",
+    "isort>=5.14",
+    "ruff>=0.0.314",
+    "mypy>=1.0",
     "pre-commit>=4.6.0",
+    "pylint>=3.0",
+    # testing
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "pytest-mock>=3.0",
+    "tox>=4.8",
 ]

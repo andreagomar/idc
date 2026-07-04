@@ -6,7 +6,7 @@ This document explains how to use the IDC framework's greedy algorithm for metri
 
 **Problem:** You have a model, a dataset, and multiple XAI methods (IG, LIME, etc.). You want to know: *Which metrics should I use to comprehensively evaluate these methods without redundancy?*
 
-**Solution:** The greedy algorithm selects a minimal suite of metrics that covers all 7 required XAI properties while preferring independent and dissociable metrics.
+**Solution:** The greedy algorithm selects a minimal suite of metrics that covers all 3 measurable referents (FAITH, PARS, ROB) while preferring independent and dissociable metrics.
 
 ## The Workflow
 
@@ -57,7 +57,7 @@ This document explains how to use the IDC framework's greedy algorithm for metri
 │ 5. RECOMMENDATION                                               │
 ├─────────────────────────────────────────────────────────────────┤
 │ "Use these N metrics to evaluate your methods:                 │
-│  {COMP, GINI, INFD, LIPS, CA, EQL, CC}"                        │
+│  {COMP, GINI, LIPS}"  (one per referent: FAITH, PARS, ROB)     │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -85,51 +85,44 @@ Minimal adaptation:
 
 ```python
 import pandas as pd
-from src.idc.axioms.independence import compute_metric_independence_l2
-from src.idc.axioms.dissociability import compute_metric_pairwise_dependence
-from src.idc.axioms.greedy import greedy_minimal_suite
-from src.idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
+from idc.axioms import build_metric_score_matrix, compute_metric_independence_l2
+from idc.axioms.dissociability import score_cols_from_matrix
+from idc.axioms.greedy import greedy_minimal_suite
+from idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
 
 # 1. Load your metric results (N_instances × N_metrics)
 metrics_df = pd.read_csv("my_metrics_results.csv")
 print(f"Loaded metrics: shape {metrics_df.shape}")
 
-# 2. Compute axiom scores
-score_matrix = metrics_df.values
-metric_names = metrics_df.columns.tolist()
+# 2. Build the standardized score matrix, then the greedy's two inputs:
+#    - df_ind:     per-metric Level-2 independence (1 - max dCor)
+#    - score_cols: standardized column per metric, for set-wise dissociability
+metric_cols = metrics_df.columns.tolist()
+score_matrix, metric_names = build_metric_score_matrix(metrics_df, metric_cols)
 
-df_ind = compute_metric_independence_l2(
-    score_matrix=score_matrix,
-    metric_names=metric_names,
-    tau_ind=0.5
-)
-
-df_pairs = compute_metric_pairwise_dependence(
-    score_matrix=score_matrix,
-    metric_names=metric_names,
-    tau_dis=0.5
-)
+df_ind = compute_metric_independence_l2(score_matrix, metric_names, tau_ind=0.5)
+score_cols = score_cols_from_matrix(score_matrix, metric_names)
 
 # 3. Use all metrics as candidate pool (greedy will select the best subset)
 healthy_pool = metric_names
 
-# 4. Run greedy algorithm
+# 4. Run greedy algorithm (2nd positional arg is score_cols, NOT a pairs frame)
 suite, covered, gaps, trace = greedy_minimal_suite(
-    df_ind=df_ind,
-    df_pairs=df_pairs,
-    target_props=PROPERTIES_MEASURED,
-    healthy_pool=healthy_pool,
+    df_ind,
+    score_cols,
+    PROPERTIES_MEASURED,
+    healthy_pool,
     lambda_D=1.0,  # Dissociability weight
     lambda_I=0.5,  # Independence weight
     metric_to_props=METRIC_TO_PROPS,
-    verbose=True
+    verbose=True,
 )
 
 # 5. Display results
 print(f"\nRecommended metric suite ({len(suite)} metrics):")
 for m in sorted(suite):
     print(f"  • {m}")
-print(f"\nCovered properties: {covered}")
+print(f"\nCovered referents: {covered}")
 if gaps:
     print(f"⚠ Gaps: {gaps}")
 ```
@@ -169,20 +162,15 @@ if gaps:
 - `ind_score = 1 - max_dcor`: measures how independent this metric is from its most-correlated peer
 - τ_ind = 0.5 (default): a metric is independent if `ind_score > 0.5`
 
-### 3. `df_pairs` (pandas DataFrame)
+### 3. `score_cols` (dict)
 
-**Source:** `compute_metric_pairwise_dependence(score_matrix, metric_names)`
+**Source:** `score_cols_from_matrix(score_matrix, metric_names)`
 
-**Columns:**
-- `metric_A`, `metric_B` — metric pair names
-- `spearman_rho` — signed Spearman correlation
-- `dcor_val` — distance correlation (0=independent, 1=fully dependent)
-- `mi_val` — mutual information
-- `dissociable` — boolean flag (True if `dcor_val < tau_dis`)
+**Structure:** `dict[str, np.ndarray]` — maps each short metric name (e.g. `GINI`) to its standardized score column. This is the input the greedy uses to compute **set-wise** dissociability, i.e. how reconstructible a metric is from the *joint* of the others (`dis = 1 - dCor(µ, rest)`), not just from a single partner.
 
 **Interpretation:**
-- A pair is dissociable when `dcor_val < 0.5` (low nonlinear dependence)
-- The greedy algorithm uses pairwise correlations to prefer metrics that measure different things
+- The greedy adds a candidate that increases coverage and, among ties, prefers the one most dissociable from the metrics already in the suite and most independent overall.
+- A separate diagnostic, `compute_metric_pairwise_dependence(score_matrix, metric_names)`, returns per-pair `spearman_rho`, `dcor_val`, `mi_val`, and a `dissociable` flag (`dcor_val < tau_dis`) if you want to inspect pairwise redundancy — but it is **not** what feeds the greedy.
 
 ## Greedy Algorithm Parameters
 
@@ -215,34 +203,32 @@ If you have a very large pool of metrics and want to filter out degenerate ones 
 ### Minimal Suite
 
 ```python
-suite = {'COMP_mean', 'GINI_mean', 'INFD_mean', 'LIPS_mean', 'CA_mean', 'EQL_mean', 'CC_mean'}
+suite = {'COMP_mean', 'GINI_mean', 'LIPS_mean'}
 ```
 
-This set contains 7 metrics covering all required properties. Each metric name has the suffix `_mean` (from Notebook 03 aggregation).
+This set contains 3 metrics, one per measurable referent, covering all of them. Each metric name has the suffix `_mean` (from Notebook 03 aggregation). Note that faithfulness facets such as `CA_mean` and `CC_mean` are healthy but not selected: they map to FAITH, which is already covered by the cheaper `COMP_mean`.
 
 ### Coverage
 
 ```python
-covered = {'FF', 'RB', 'PM', 'CA', 'CC', 'FA', 'CL'}  # All 7 properties
-gaps = set()  # No gaps
+covered = {'FAITH', 'PARS', 'ROB'}  # All 3 measurable referents
+gaps = set()  # No gaps among measurable referents
 ```
 
-Properties covered by the suite:
-- **FF** (Functional Fidelity): AOPC, INFD, COMP
-- **RB** (Robustness): SENS, LIPS, STAB
-- **PM** (Parsimony): GINI
-- **CA** (Causality): Causal Alignment
-- **CC** (Coherence): Sanity Check
-- **FA** (Fairness): EQL, EQT
-- **CL** (Completeness): COMP, GINI (GINI also covers PM)
+Referents covered by the suite:
+- **FAITH** (Faithfulness, referent = model `f`): COMP (also AOPC, INFD, CA, CC)
+- **PARS** (Parsimony, referent = explanation form): GINI
+- **ROB** (Robustness, referent = input perturbation): LIPS (also SENS, STAB)
+
+Declared open gaps (never counted against coverage): FA, CR, TR, CT, CAUSAL.
 
 ### Trace
 
 ```python
 trace = [
-    {'step': 1, 'metric': 'GINI_mean', 'gain': 2, 'mean_dis_with_S': 0.0, ...},
-    {'step': 2, 'metric': 'INFD_mean', 'gain': 1, 'mean_dis_with_S': 0.90, ...},
-    ...
+    {'step': 1, 'metric': 'GINI_mean', 'gain': 1, 'mean_dis_with_S': 0.0, ...},
+    {'step': 2, 'metric': 'COMP_mean', 'gain': 1, 'mean_dis_with_S': 0.61, ...},
+    {'step': 3, 'metric': 'LIPS_mean', 'gain': 1, 'mean_dis_with_S': 0.30, ...},
 ]
 ```
 
@@ -279,9 +265,9 @@ Each step shows:
 ### Q: How do I know if my selected suite is good?
 
 **A:** Check:
-- **Coverage:** Does `covered == target_props`? (should be 100% of 7 properties)
-- **Independence:** Is `Ind_mean > 0.4`? (higher is better)
-- **Dissociability:** Is `Dis_rate > 0.5`? (>50% of pairs are independent)
+- **Coverage:** Does `covered == target_props`? (should be 100% of the 3 measurable referents)
+- **Independence:** Is `Ind_mean` as high as possible? (higher is better; on this collapsed tabular pool the minimal suite reaches ~0.21, versus ~0.07–0.09 for naive/redundant suites)
+- **Dissociability:** `Dis_rate` is near 0 on this data because the metric landscape is strongly collapsed under distance correlation — the minimal suite's edge is in Independence and Coverage, not pairwise dissociability. On a less redundant pool a higher `Dis_rate` is achievable.
 
 ---
 
@@ -301,6 +287,6 @@ python example_of_use.py
 
 ## For Questions or Issues
 
-- Check the full framework analysis: `IDC_FRAMEWORK_ANALYSIS.md`
+- Check the full framework analysis: `docs/IDC_FRAMEWORK_ANALYSIS.md`
 - Examine notebook implementations: `xperiment/04_axioms.ipynb`, `xperiment/05_meta_evaluation.ipynb`
 - Source code: `src/idc/axioms/` (independence, dissociability, coverage, greedy)

@@ -19,7 +19,7 @@ Given a set of attribution methods evaluated over a repertoire of metrics, IDC c
 - **Dissociability**: selected metric pairs disagree enough on method rankings to be considered non-redundant.
 - **Coverage**: the suite collectively covers all target XAI property families; adding a metric that covers no new property is disallowed.
 
-The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP x2 with different seeds, XGBoost x1), using seven attribution methods and eleven evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
+The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP x2 with different seeds, XGBoost x1), using seven attribution methods and nine mapped evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
 
 ---
 
@@ -69,7 +69,7 @@ idc/
 | :--- | :--- | :--- |
 | `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP x2, XGBoost x1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
 | `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, TreeSHAP, and random baseline (RND) over N=150 sampled instances. |
-| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Causal Alignment (CA), Coherence (CC), EQL, EQT; pairwise Rank-Disagreement and Mutual Information. |
+| `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Causal Alignment (CA), Coherence (CC); pairwise Rank-Disagreement and Mutual Information. Fairness (EQL, EQT) is computed on D2 as a model-level audit but is **not** a mapped property (declared coverage gap). |
 | `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method; greedily select minimal method suite per context. |
 | `05_meta_evaluation.ipynb` | Meta-evaluation | Apply IDC framework to metrics-as-subjects: identify redundant metrics, prove naive fidelity-only suite fails coverage, derive the minimal metric suite. |
 | `06_sensitivity.ipynb` | Sensitivity | Parameter sweeps (λ_D, λ_I, τ_health), 2D grid search, bootstrap stability (B=500). |
@@ -79,19 +79,19 @@ idc/
 
 ## XAI Properties Measured
 
-| Code | Property | Metrics |
+The framework maps every metric to a **referent** — the truth-maker it is measured against. Three referents are genuinely measurable from attributions in this tabular post-hoc setting:
+
+| Referent | Meaning | Metrics |
 | :--- | :--- | :--- |
-| FF | Functional Fidelity | AOPC, Infidelity, Completeness |
-| CL | Completeness | Completeness, Gini index |
-| RB | Robustness | Sensitivity-N, Local Lipschitz, Stability Rank |
-| PM | Parsimony | Gini index |
-| CA | Causality / Counterfactuals | Causal Alignment (CA) |
-| CC | Coherence | Sanity Check (CC) |
-| FA | Fairness | Group equality (EQL), Group equity (EQT) |
+| FAITH | Faithfulness (referent: the model `f`) | AOPC, Infidelity, Completeness, Causal Alignment (CA), Coherence (CC) |
+| PARS | Parsimony (referent: the explanation form) | Gini index |
+| ROB | Robustness (referent: input perturbation) | Sensitivity-N, Local Lipschitz, Stability Rank |
 
-Open gaps (no implemented metric): Comprehensibility (CR), Transparency (TR), Contrastivity (CT).
+FAITH absorbs functional fidelity, completeness, model-causality (CA) and coherence-to-`f` (CC): these all share the `f`-referent and are therefore not mutually dissociable here — they form the empirical faithfulness cluster. **CA and CC are kept in the pool as FAITH candidates and demoted by the Independence/Dissociability requisites, not by hand** (see below).
 
-Partial coverage caveats: **CC** is computed for gradient methods only (IG/SG/DL) plus randomization wrappers for LIME/KS on the MLPs — NaN for TreeSHAP; **FA** (EQL/EQT) is computable only on D2, the dataset with protected attributes.
+Declared open gaps (no measurable explanation-dependent metric in this pipeline): Fairness (FA), Comprehensibility (CR), Transparency (TR), Contrastivity (CT), world-Causality (CAUSAL).
+
+Partial coverage caveats: **CC** is computed for gradient methods (IG/SG/DL) plus model-agnostic randomization wrappers for LIME/KS on the MLPs — NaN for TreeSHAP/XGBoost (no weights to randomize) and for the RND baseline; **Fairness** (EQL/EQT) is a model-level audit computable only on D2 (the dataset with protected attributes) and is treated as an open gap rather than a mapped property.
 
 ---
 
@@ -99,35 +99,34 @@ Partial coverage caveats: **CC** is computed for gradient methods only (IG/SG/DL
 
 ### 1. Metric redundancy is structural
 
-Only 1 of 11 metrics (LIPS) has an independence score above 0.5. Most redundant pairs:
+Only 1 of 9 metrics (LIPS) has a Spearman independence score above 0.5 — and under the stricter distance-correlation requisite the greedy actually uses, **none** pass. Most redundant pairs (pooled over the D×f contexts):
 
 | Pair | \|ρ\| Spearman | Notes |
 | :--- | :--- | :--- |
-| AOPC – EQT | 0.913 | Faithfulness and fairness rank methods identically |
 | COMP – INFD | 0.906 | Two faithfulness metrics, different formulas |
 | CC – GINI | 0.900 | Coherence and parsimony co-occur empirically |
-| EQL – EQT | 0.890 | Two fairness metrics |
+| COMP – STAB | 0.817 | Faithfulness and stability rank methods alike |
+| CA – SENS | 0.651 | Model-causality tracks sensitivity |
 
 This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = -1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
 
 ### 2. More metrics ≠ more coverage
 
-The naive suite `{AOPC, INFD, COMP}` — three fidelity metrics — covers only **FF** and **CL** (0.286 coverage score, 2/7). It leaves CA, CC, FA, PM, and RB entirely unmeasured. This failure is structural: no threshold or weighting change can make a fidelity-only suite cover non-fidelity properties.
+The naive suite `{AOPC, INFD, COMP}` — three fidelity metrics — covers only **FAITH** (0.333 coverage score, 1/3). It leaves PARS and ROB entirely unmeasured. This failure is structural: because all three metrics map to the same referent, no threshold or weighting change can make a fidelity-only suite cover the other referents.
 
-### 3. Minimal valid metric suite: `{CA, CC, EQL, GINI, INFD, LIPS}`
+### 3. Minimal valid metric suite: `{COMP, GINI, LIPS}`
 
-Six metrics achieving full coverage of all seven measurable properties (Ind_mean = 0.221, Dis_rate = 0.667, Cov = 1.0):
+Three metrics achieving full coverage of the three measurable referents (Ind_mean = 0.210, Dis_rate = 0.0, Cov = 1.0). The greedy trace is `GINI → COMP → LIPS`:
 
-| Metric | Property |
+| Metric | Referent |
 | :--- | :--- |
-| GINI | PM + CL |
-| INFD | FF |
-| LIPS | RB |
-| CA | CA |
-| CC | CC |
-| EQL | FA |
+| GINI | PARS |
+| COMP | FAITH |
+| LIPS | ROB |
 
-**Stability:** The core metrics `{CA, CC, GINI}` appear in 100% of 500 bootstrap replicas (LIPS in 94%); EQL and EQT alternate (~0.47 / 0.53) as interchangeable fairness metrics. The exact base suite is invariant across the full λ_D × λ_I grid (20/20 cells) and all tested λ_I values; it shifts only under the strictest health thresholds (τ_health ≥ 0.67), where LIPS/EQL drop out as degenerate and SENS/EQT take their place — still at Cov = 1.0.
+Under distance correlation the tabular metric landscape is strongly collapsed (only 2 of 15 metric pairs are dissociable), so the suite's advantage over the alternatives shows up in Independence and Coverage rather than in pairwise dissociability — itself evidence of the pervasive redundancy the framework is designed to expose. CA and CC are healthy but never selected: they map to FAITH (already covered by the cheaper COMP) and are excluded from the distance-correlation Level-2 matrix, so the framework demotes them structurally.
+
+**Stability:** GINI appears in 100% of 500 bootstrap replicas, LIPS in 77%, COMP in 70%; the exact base suite `{COMP, GINI, LIPS}` recurs in ~70% of replicas, with the remainder being within-referent substitutions (e.g. COMP↔AOPC↔INFD on FAITH, LIPS↔SENS on ROB). It is invariant across the full λ_D × λ_I grid for λ_I ≥ 0.5 and shifts only to `{COMP, GINI, SENS}` under the strictest health thresholds (τ_health ≥ 0.67), where LIPS drops out as degenerate — still at Cov = 1.0.
 
 ### 4. Standard toolkits fail on tabular regression
 
@@ -157,15 +156,15 @@ Full axiom coverage is achieved in **5 of 6 contexts** (only D1 · f2 falls shor
 
 | Method | Ind\_rate | Dis\_rate | Suite\_rate |
 | :--- | :--- | :--- | :--- |
-| KS (KernelSHAP) | 1.000 | 0.833 | 0.000 |
 | LIME | 0.667 | 1.000 | 0.333 |
-| DL (DeepLIFT) | 0.750 | 0.500 | 0.333 |
+| KS (KernelSHAP) | 0.667 | 0.833 | 0.000 |
+| DL (DeepLIFT) | 0.500 | 0.500 | 0.333 |
 | TS (TreeSHAP) | 0.000 | 1.000 | 0.333 |
 | RND (random) | 0.333 | 1.000 | 0.000 |
-| IG | 0.250 | 0.250 | 0.000 |
 | SG (SmoothGrad) | 0.000 | 0.500 | 0.000 |
+| IG | 0.000 | 0.250 | 0.000 |
 
-DL, LIME, and TS each enter the minimal suite in 2 of 6 contexts (Suite\_rate = 0.333); KS, despite maximal independence (Ind\_rate = 1.0), never does. LIME is the most dissociable (Dis\_rate = 1.0) and carries the D2 contexts; TS is the reliable choice for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
+DL, LIME, and TS each enter the minimal suite in 2 of 6 contexts (Suite\_rate = 0.333); KS, despite tying LIME for the highest independence (Ind\_rate = 0.667), never does. LIME is the most dissociable (Dis\_rate = 1.0) and carries the D2 contexts; TS is the reliable choice for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
 
 ---
 
@@ -219,7 +218,9 @@ from idc.models import load_mlp
 from idc.xplainers import attribute_ig
 from idc.metrics.fidelity import aopc
 from idc.metrics.causality import causal_alignment
-from idc.axioms import metric_is_informative, compute_coverage, greedy_minimal_suite
+from idc.axioms import build_metric_score_matrix, compute_metric_independence_l2, greedy_minimal_suite
+from idc.axioms.dissociability import score_cols_from_matrix
+from idc.config import METRIC_TO_PROPS, PROPERTIES_MEASURED
 
 # Load data and model
 X_train, X_test, y_train, y_test, *_ = load_d2()
@@ -231,13 +232,26 @@ phi = attribute_ig(model, X_test[:150])
 # Evaluate a metric
 aopc_scores = aopc(phi, X_test[:150], predict_fn, baseline=X_train.mean(0))
 
-# Check informativeness and build the minimal metric suite
-suite, covered, gaps = greedy_minimal_suite(
-    df_independence, df_pairs, properties_target, healthy_pool
+# From a metrics_results table, build the standardized score matrix, then the
+# per-metric independence and set-wise dissociability inputs the greedy needs.
+score_matrix, metric_names = build_metric_score_matrix(metrics_df, metric_cols)
+df_ind = compute_metric_independence_l2(score_matrix, metric_names)
+score_cols = score_cols_from_matrix(score_matrix, metric_names)
+
+# Build the minimal metric suite (2nd arg is score_cols, not a pairs frame)
+suite, covered, gaps, trace = greedy_minimal_suite(
+    df_ind, score_cols, PROPERTIES_MEASURED, healthy_pool,
+    lambda_D=1.0, lambda_I=0.5, metric_to_props=METRIC_TO_PROPS,
 )
 ```
 
 ---
+
+## License
+
+All rights reserved. This code is part of a PhD in Artificial Intelligence at UPM and is provided for **educational purposes only**; any other use requires the author's permission. A formal open-source license will be finalized upon publication.
+
+*Todos los derechos reservados. Este código forma parte de un doctorado en Inteligencia Artificial en la UPM y se ofrece únicamente con fines educativos; cualquier otro uso requiere permiso del autor. La licencia de código abierto se definirá tras la publicación.*
 
 ## Code Attribution
 

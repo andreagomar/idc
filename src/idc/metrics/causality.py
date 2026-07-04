@@ -21,13 +21,13 @@ CAA — Counterfactual Attribution Agreement  (reference only)
     reference pool and measures whether |phi| correctly ranks the features
     that actually differ between x_i and that neighbour.
 
-DFS — Decision Flip Score  (reference only; proposed candidate for the CA gap)
+DFS — Decision Flip Score  (reference only)
     Model-anchored: removes features in decreasing attribution-importance
     order, replacing each with its training-mean baseline, and measures
     how quickly the model's predicted class changes.  Higher DFS means
     the attribution identifies the causally decisive features efficiently.
-    DFS fills the gap left by SUFF (which is globally degenerate due to
-    scale sensitivity in regression and RND-leads in most contexts).
+    It was drafted as a classification-only candidate before the now-removed
+    SUFF metric was dropped; it is retained only to document the design space.
 
 CAA and DFS are classification-only — there is no natural decision boundary
 in regression tasks.
@@ -147,10 +147,9 @@ def decision_flip(
 
     Motivation and role in the IDC framework
     -----------------------------------------
-    Within the IDC meta-evaluation (NB05), CA is the single empirical gap
-    in the minimal suite {COMP, GINI, LIPS}: no *healthy* metric (informative
-    in ≥ 50 % of contexts) covers Causality.  SUFF_mean maps to CA in
-    METRIC_TO_PROPS but is globally degenerate because:
+    Historical note: DFS was drafted when an early configuration exposed a
+    Causality gap covered only by the SUFF (Sufficiency) metric, which was
+    globally degenerate because:
 
     * In regression (D1) every feature contributes continuously to the
       output, so the RND baseline (random attribution order) achieves high
@@ -158,6 +157,12 @@ def decision_flip(
     * SUFF measures *magnitude preservation* (is the prediction with top-k
       features close to the original?), which is scale-dependent and
       collapses when all features are moderately important.
+
+    In the current framework SUFF has been removed and the active model-causality
+    probe (``causal_alignment``, CA) maps to FAITH, so the minimal suite
+    {COMP, GINI, LIPS} has no empirical gap; genuine world-causality (CAUSAL)
+    is a *declared* open gap (unmeasurable without an external SCM). DFS remains
+    reference-only.
 
     DFS replaces the continuous magnitude test with a binary question:
     *does the model's predicted class change?*  This makes it immune to

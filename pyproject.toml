@@ -5,9 +5,26 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "idc"
 version = "0.1.0"
-description = "Machine learning and explainability project dependencies"
+description = "IDC: Independence, Dissociability and Coverage — a meta-evaluation framework for selecting minimal, non-redundant XAI attribution-metric suites."
 readme = "README.md"
 requires-python = "==3.11.*"
+authors = [
+    { name = "Andrea G. Martínez", email = "andrea.gmartinez@alumnos.upm.es" },
+]
+license = { text = "All rights reserved — educational use only (PhD work, UPM). License to be finalized upon publication." }
+keywords = [
+    "XAI",
+    "explainability",
+    "attribution",
+    "metric-evaluation",
+    "interpretability",
+    "feature-importance",
+]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "torch>=2.0",
     "captum>=0.7",

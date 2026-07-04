@@ -5,19 +5,19 @@
 
 ### Provisional Thesis Title
 
-**Bridging the Gap: Enhancing Trust and Transparency via Explainable AI in Complex Sequential Decision-Making and Generative Models**
+**Three Attribution-Based Requirements for Evaluating Explainable AI: Independence, Dissociability and Coverage**
 
 ---
 
 ## Project Goal
 
-**IDC** (Independence, Dissociability, Coverage) is an axiom-based framework that answers: *which combination of XAI evaluation metrics is necessary, non-redundant, and sufficient?*
+**IDC** (Independence, Dissociability, Coverage) is an axiom-based framework that answers: *which combination of XAI evaluation metrics is necessary, non-redundant and sufficient?*
 
 Given a set of attribution methods evaluated over a repertoire of metrics, IDC constructs a **minimal metric suite** that satisfies three formal requirements:
 
 - **Independence**: each metric carries distinctive signal not replicated by any other metric in the suite.
 - **Dissociability**: selected metric pairs disagree enough on method rankings to be considered non-redundant.
-- **Coverage**: the suite collectively covers all target XAI property families; adding a metric that covers no new property is disallowed.
+- **Coverage**: the suite collectively covers all target XAI property families, adding a metric that covers no new property is disallowed.
 
 The framework is validated on two datasets (D1: California Housing regression, D2: Adult Census Income binary classification) across three model architectures (MLP x2 with different seeds, XGBoost x1), using seven attribution methods and nine mapped evaluation metrics. An external validation layer uses the [Quantus](https://github.com/understandable-machine-intelligence-lab/Quantus) library to cross-check findings.
 
@@ -42,7 +42,7 @@ idc/
 │       ├── fidelity.py   # AOPC, Infidelity, Completeness
 │       ├── robustness.py # Sensitivity-N, Local Lipschitz, Stability Rank
 │       ├── sparsity.py   # Gini index
-│       ├── causality.py  # Causal Alignment (CA); CAA/DFS kept as reference
+│       ├── causality.py  # Causal Alignment (CA), CAA/DFS kept as reference
 │       ├── coherence.py  # Coherence via Sanity Check (CC)
 │       ├── fairness.py   # Group fairness metrics (EQL, EQT)
 │       └── pairwise.py   # Rank disagreement, Mutual information

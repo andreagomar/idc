@@ -156,17 +156,19 @@ Full coverage — meaning the suite covers every family that *any* method can co
 
 **Method ranking** (averaged over all applicable contexts):
 
-| Method | Ind\_rate | Dis\_rate | Suite\_rate |
-| :--- | :--- | :--- | :--- |
-| LIME | 0.667 | 1.000 | 0.333 |
-| KS (KernelSHAP) | 0.667 | 0.833 | 0.000 |
-| DL (DeepLIFT) | 0.500 | 0.500 | 0.333 |
-| TS (TreeSHAP) | 0.000 | 1.000 | 0.333 |
-| RND (random) | 0.333 | 1.000 | 0.000 |
-| SG (SmoothGrad) | 0.000 | 0.500 | 0.000 |
-| IG | 0.000 | 0.250 | 0.000 |
+| Method | Ind\_rate | Dis\_rate | Suite\_rate | Dis\_ratio\_mean |
+| :--- | :--- | :--- | :--- | :--- |
+| LIME | 0.667 | 0.833 | 0.333 | 0.511 |
+| KS (KernelSHAP) | 0.667 | 0.833 | 0.000 | 0.344 |
+| DL (DeepLIFT) | 0.500 | 0.500 | 0.333 | 0.300 |
+| TS (TreeSHAP) | 0.000 | 1.000 | 0.333 | 0.333 |
+| SG (SmoothGrad) | 0.000 | 0.500 | 0.000 | 0.300 |
+| IG | 0.000 | 0.250 | 0.000 | 0.250 |
+| RND (random) | 0.000 | 0.000 | 0.000 | 1.000 |
 
-DL, LIME, and TS each enter the minimal suite in 2 of 6 contexts (Suite\_rate = 0.333); KS, despite tying LIME for the highest independence (Ind\_rate = 0.667), never does. LIME is the most dissociable (Dis\_rate = 1.0) and carries the D2 contexts; TS is the reliable choice for tree-based models. IG and SG are fully redundant with DL and add no value once DL is selected.
+DL, LIME, and TS each enter the minimal suite in 2 of 6 contexts (Suite\_rate = 0.333); KS, despite tying LIME for the highest independence (Ind\_rate = 0.667), never does. TS is the most dissociable (Dis\_rate = 1.0) and the reliable choice for tree-based models; LIME carries the D2 contexts. IG and SG are fully redundant with DL and add no value once DL is selected.
+
+**Reading the RND row.** Its raw `Dis_ratio_mean` is 1.0 — the random baseline disagrees with every method, because it carries no signal. `Dis_rate` gates that ratio on covering at least one family (`dis_require_cov`), and `Ind` counts triggers only on metrics that are informative in that context, so RND scores 0.000 on both: dissociability-from-everything and percentile wins on degenerate metrics are noise, not evidence. Both guards were specified in `config.py` and in NB04's threshold table but were not applied before; enforcing them changes only the Ind/Dis columns (`10` of 32 cells, mostly RND). The per-context suites, `minimal_suite.csv` and every NB05/NB06 input are unchanged.
 
 ---
 

@@ -439,9 +439,11 @@ def compute_setwise_dissociability(
 # T?", which is NOT the same question as "is mu reconstructible from T?". It is
 # also diluted by irrelevant dimensions: appending columns unrelated to mu makes
 # the pairwise distances in T noise-dominated, so dCor(mu, T) *decreases*. In the
-# published run COMP has dCor 0.906 with its twin INFD, yet dCor 0.721 against a
-# set that contains INFD -- it scores as more dissociable from the group than
-# from a member of that group. That is a false negative on redundancy.
+# published run COMP has dCor 0.906 with SENS, yet dCor 0.721 against a set that
+# contains SENS -- it scores as more dissociable from the group than from a member
+# of that group. That is a false negative on redundancy. (0.906 is also COMP's
+# Spearman correlation with INFD, but that is a different pair under a different
+# estimator: COMP-INFD scores dCor 0.44. See NB07 section 3.)
 #
 # Reconstructibility is a regression question, so estimate it by regression:
 #

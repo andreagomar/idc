@@ -3,10 +3,6 @@
 > Research framework for evaluating and selecting minimal, non-redundant metric suites for XAI attribution methods.
 > Part of the PhD in Artificial Intelligence at UPM.
 
-### Provisional Thesis Title
-
-**Three Attribution-Based Requirements for Evaluating Explainable AI: Independence, Dissociability and Coverage**
-
 ---
 
 ## Project Goal

@@ -62,11 +62,37 @@ def is_independent(
     return triggers
 
 
+def pairwise_dcor(x: np.ndarray, y: np.ndarray, unbiased: bool = False) -> float:
+    """
+    Distance correlation between two metric columns.
+
+    The default (``unbiased=False``) is the classical V-statistic estimator,
+    which is *positively biased* at small n: two genuinely independent Gaussian
+    samples of size 15 score ~0.44, so a threshold such as tau = 0.5 is close to
+    the noise floor. The unbiased U-statistic (Szekely & Rizzo, 2014) estimates
+    dCor^2 without that bias and may return negative values under independence;
+    it is mapped back to a correlation-like scale via ``sqrt(max(0, .))``.
+
+    Args:
+        x: 1-D array of shape (n_obs,).
+        y: 1-D array of shape (n_obs,).
+        unbiased: If True, use the bias-corrected U-statistic. Defaults to False
+            (classical estimator, kept as the published default).
+
+    Returns:
+        Distance correlation in [0, 1].
+    """
+    if not unbiased:
+        return float(dcor.distance_correlation(x, y))
+    return float(np.sqrt(max(0.0, dcor.u_distance_correlation_sqr(x, y))))
+
+
 def _compute_max_distance_correlation(
     col_i: np.ndarray,
     score_matrix: np.ndarray,
     n_metrics: int,
     i: int,
+    unbiased: bool = False,
 ) -> float:
     """
     Compute maximum distance correlation of column i with all other columns.
@@ -76,6 +102,7 @@ def _compute_max_distance_correlation(
         score_matrix: Full score matrix.
         n_metrics: Number of metrics (columns).
         i: Column index of col_i.
+        unbiased: Forwarded to :func:`pairwise_dcor`. Defaults to False.
 
     Returns:
         Maximum distance correlation value.
@@ -84,7 +111,7 @@ def _compute_max_distance_correlation(
     for j in range(n_metrics):
         if i != j:
             col_j = score_matrix[:, j]
-            dcor_ij = dcor.distance_correlation(col_i, col_j)
+            dcor_ij = pairwise_dcor(col_i, col_j, unbiased=unbiased)
             max_dcor = max(max_dcor, dcor_ij)
     return max_dcor
 
@@ -126,6 +153,7 @@ def compute_metric_independence_l2(
     score_matrix: np.ndarray,
     metric_names: list[str],
     tau_ind: float = 0.5,
+    unbiased: bool = False,
 ) -> pd.DataFrame:
     """
     Compute Level 2 Independence score using distance correlation (primary)
@@ -147,6 +175,8 @@ def compute_metric_independence_l2(
         metric_names: List of metric names, length n_metrics.
         tau_ind: Independence threshold for is_independent flag.
                 Defaults to 0.5.
+        unbiased: If True, use the bias-corrected dCor estimator (see
+                :func:`pairwise_dcor`). Defaults to False.
 
     Returns:
         DataFrame with columns:
@@ -170,7 +200,9 @@ def compute_metric_independence_l2(
     rows = []
     for i in range(n_metrics):
         col_i = score_matrix[:, i]
-        max_dcor = _compute_max_distance_correlation(col_i, score_matrix, n_metrics, i)
+        max_dcor = _compute_max_distance_correlation(
+            col_i, score_matrix, n_metrics, i, unbiased=unbiased
+        )
         max_mi = _compute_max_mutual_information(
             col_i, score_matrix, n_metrics, n_obs, i
         )

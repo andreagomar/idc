@@ -7,6 +7,8 @@ Shared utilities for Level-2 metric analysis.
 Common preprocessing and dimensionality analysis functions.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
@@ -21,8 +23,9 @@ def build_metric_score_matrix(
     """
     Build the standardized score matrix for Level 2 metric analysis.
     For each (D, f) group, excludes the specified method (typically RND)
-    and stacks all remaining rows. Standardizes each metric column to
-    zero mean and unit variance.
+    and stacks all remaining rows. Rows with missing values in any requested
+    metric are dropped (with a warning), then each metric column is
+    standardized to zero mean and unit variance.
 
     Args:
         df: DataFrame with columns [D, f, method, <metric_cols>].
@@ -33,11 +36,18 @@ def build_metric_score_matrix(
         Tuple of (score_matrix, metric_names) where:
 
         - score_matrix: ndarray of shape (n_obs, n_metrics), standardized.
-                        n_obs = sum of non-excluded rows across all (D, f) groups.
-                        n_metrics = len(metrics).
-        - metric_names: List of metric names (same as input metrics).
+                        n_obs = complete non-excluded rows across all (D, f)
+                        groups, so a metric that is undefined in some contexts
+                        reduces n for every other metric too.
+        - metric_names: The requested metrics actually present in df, in the
+                        given order. Column i of score_matrix corresponds to
+                        metric_names[i].
 
-        Returns (empty array, []) if n_obs < 2 or no valid data.
+        Returns (empty array, []) if n_obs < 2 or no requested metric is present.
+
+    Warns:
+        UserWarning: When rows are dropped, reporting how many and which
+            metrics carried the missing values.
     """
     rows_list = []
     for _, grp in df.groupby(["D", "f"]):
@@ -52,13 +62,33 @@ def build_metric_score_matrix(
     if len(stacked) < 2:
         return np.array([]).reshape(len(stacked), len(metrics)), metrics
 
-    score_matrix = stacked[[m for m in metrics if m in stacked.columns]].values
-    if score_matrix.shape[0] < 2 or score_matrix.shape[1] == 0:
-        return score_matrix, metrics
+    present = [m for m in metrics if m in stacked.columns]
+    if not present:
+        return np.array([]).reshape(len(stacked), 0), []
+
+    # Drop incomplete rows explicitly. StandardScaler propagates NaN, so a
+    # single all-NaN metric would otherwise turn the whole matrix into NaN
+    # without raising -- and a metric that is undefined in some contexts
+    # silently shrinks n. Warn with the counts so the caller sees the cost.
+    complete = stacked[present].dropna()
+    n_dropped = len(stacked) - len(complete)
+    if n_dropped:
+        offenders = stacked[present].isna().sum()
+        offenders = offenders[offenders > 0].sort_values(ascending=False)
+        warnings.warn(
+            f"build_metric_score_matrix dropped {n_dropped} of {len(stacked)} rows "
+            f"with missing values; n={len(complete)}. Missing per metric: "
+            f"{offenders.to_dict()}",
+            stacklevel=2,
+        )
+
+    score_matrix = complete.values
+    if score_matrix.shape[0] < 2:
+        return score_matrix, present
 
     scaler = StandardScaler()
     score_matrix = scaler.fit_transform(score_matrix)
-    return score_matrix, metrics
+    return score_matrix, present
 
 
 def compute_metric_pca(

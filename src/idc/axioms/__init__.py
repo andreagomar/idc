@@ -12,9 +12,13 @@ Implements the four evaluation criteria used in the IDC framework:
                     75th-percentile threshold on at least N metrics.
 - Dissociability  : for methods, a pair is dissociable when their rank
                     disagreement is high and/or their mutual information
-                    is below the group median; for metrics, dissociability
-                    is assessed via distance correlation (with Spearman
-                    and MI as supporting evidence).
+                    is below the group median; for metrics, it is set-wise
+                    and bilateral -- suite members must be irreducible given
+                    the rest of the suite, discarded metrics must be
+                    reconstructible from it. Two estimators are available:
+                    distance correlation (joint dependence) and predictive
+                    reconstructibility (out-of-sample R^2), which is the one
+                    that does not dilute when the comparison set grows.
 - Coverage        : a method covers a property family when it satisfies
                     a minimum number of that family's metrics; global
                     coverage requires satisfying enough families.
@@ -38,11 +42,13 @@ from idc.axioms.coverage import (
 
 # Dissociability
 from idc.axioms.dissociability import (
+    bilateral_dissociability,
     compute_metric_dissociability_l2,
     compute_metric_pairwise_dependence,
     compute_setwise_dissociability,
     dis_matrix,
     is_dissociable,
+    predictive_redundancy,
     score_cols_from_matrix,
     setwise_dcor,
 )
@@ -51,7 +57,11 @@ from idc.axioms.dissociability import (
 from idc.axioms.greedy import evaluate_suite, greedy_minimal_suite
 
 # Independence
-from idc.axioms.independence import compute_metric_independence_l2, is_independent
+from idc.axioms.independence import (
+    compute_metric_independence_l2,
+    is_independent,
+    pairwise_dcor,
+)
 
 # Informativeness
 from idc.axioms.informativeness import (
@@ -76,6 +86,7 @@ __all__ = [
     # Independence
     "is_independent",
     "compute_metric_independence_l2",
+    "pairwise_dcor",
     # Dissociability
     "is_dissociable",
     "dis_matrix",
@@ -83,6 +94,8 @@ __all__ = [
     "compute_metric_dissociability_l2",
     "compute_setwise_dissociability",
     "setwise_dcor",
+    "predictive_redundancy",
+    "bilateral_dissociability",
     "score_cols_from_matrix",
     # Coverage
     "metric_satisfied",

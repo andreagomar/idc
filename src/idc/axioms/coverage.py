@@ -129,7 +129,7 @@ def compute_coverage(
         - ``Cov_global``      : True if Cov_n_families >= cov_global_min_fams.
     """
     rows: list[dict[str, Hashable | float | bool]] = []
-    cov_family_min_pass = th.get("cov_family_min_pass", 1)
+    cov_family_min_pass = int(th.get("cov_family_min_pass", 1))
 
     for (D, f), grp in df.groupby(["D", "f"]):
         for _, row in grp.iterrows():

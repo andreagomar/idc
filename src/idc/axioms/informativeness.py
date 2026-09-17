@@ -43,9 +43,15 @@ def _check_metric_spread(
         eps: Minimum spread threshold.
 
     Returns:
-        Tuple of (passed, reason). Reason is 'ok', 'collapsed', or 'no_spread'.
+        Tuple of (passed, reason). Reason is 'ok', 'missing', 'collapsed', or
+        'no_spread'.
     """
-    real = df_group[df_group["method"] != "RND"][metric]
+    real = df_group[df_group["method"] != "RND"][metric].dropna()
+    # A metric that was never computed in this context carries no signal. Guard
+    # explicitly: NaN comparisons are False, so an all-NaN column would pass
+    # both spread checks and be reported as informative.
+    if len(real) < 2:
+        return False, "missing"
     if real.std() < eps:
         return False, "collapsed"
     if (real.max() - real.min()) < eps:
@@ -96,9 +102,12 @@ def metric_is_informative(
     Check whether a metric has meaningful signal within a single (D, f) group.
     This is the *unary* admission gate: it reads only this metric's own column
     and the RND baseline, never any other metric. A metric is degenerate - and
-    therefore non-informative - under any of three conditions (C1 variability:
-    'collapsed'/'no_spread'; C2 discrimination: 'rnd_leads'):
+    therefore non-informative - under any of four conditions (C0 availability:
+    'missing'; C1 variability: 'collapsed'/'no_spread'; C2 discrimination:
+    'rnd_leads'):
 
+    - ``'missing'``    : fewer than two non-NaN values among the real methods,
+                         i.e. the metric was not computed in this context.
     - ``'collapsed'``  : std of non-RND values < ``informative_eps``.
     - ``'no_spread'``  : max - min of non-RND values < ``informative_eps``.
     - ``'rnd_leads'``  : the RND value is as good or better than all real
@@ -114,8 +123,9 @@ def metric_is_informative(
 
     Returns:
         Tuple of (is_informative, reason). ``is_informative`` is True when the
-        metric passes all three checks. ``reason`` is ``'ok'`` when informative,
-        otherwise one of ``'collapsed'``, ``'no_spread'``, or ``'rnd_leads'``.
+        metric passes all checks. ``reason`` is ``'ok'`` when informative,
+        otherwise one of ``'missing'``, ``'collapsed'``, ``'no_spread'``, or
+        ``'rnd_leads'``.
     """
     eps = th.get("informative_eps", 0.01)
 

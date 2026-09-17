@@ -12,7 +12,9 @@ Demonstrates the IDC framework end-to-end on mock metric scores:
        - Independence  : pairwise ``1 - max_j dCor(mu, mu_j)``.
        - Dissociability: set-wise ``1 - dCor(mu, rest)``.
   3. Greedy: select the minimal metric suite covering all measurable referents.
-  4. Output: recommended suite + a two-panel Independence / Dissociability view.
+  4. Check both sides of Dissociability on the partition the suite induces:
+     retained metrics must be irreducible, discarded ones must be recoverable.
+  5. Output: recommended suite + a two-panel Independence / Dissociability view.
 
 KEY INSIGHT
   The greedy selects METRICS (for evaluation), not METHODS (for explanation).
@@ -26,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from idc.axioms import (
+    bilateral_dissociability,
     compute_metric_independence_l2,
     compute_setwise_dissociability,
     coverage,
@@ -181,6 +184,41 @@ def evaluate_selected_suite(
     return ev
 
 
+def check_bilateral_dissociability(
+    metrics_df: pd.DataFrame,
+    suite: set[str],
+) -> pd.DataFrame:
+    """
+    Both halves of Dissociability on the partition the suite induces.
+
+    Coverage only checks that the suite spans the referents, which is a claim
+    about the user-supplied mapping. This checks the *informational* side: that
+    nothing kept is redundant, and that nothing dropped carried signal the suite
+    cannot reproduce.
+    """
+    print("\n" + "=" * 70)
+    print("STEP 4: BILATERAL DISSOCIABILITY (irreducibility + sufficiency)")
+    print("=" * 70)
+    print("\n  in_suite  : rho low  -> adds signal the rest of the suite lacks")
+    print("  discarded : rho high -> the suite reconstructs it, safe to drop\n")
+
+    table = bilateral_dissociability(
+        metrics_df.values, metrics_df.columns.tolist(), suite
+    )
+    table["metric"] = table["metric"].str.replace("_mean", "", regex=False)
+    print(table.to_string(index=False))
+
+    failed = table[~table["passes"]]
+    if len(failed):
+        print(
+            f"\n  {len(failed)} metric(s) fail their side of the condition: "
+            f"{', '.join(failed['metric'])}"
+        )
+    else:
+        print("\n  Suite is irreducible and sufficient for the discarded pool.")
+    return table
+
+
 def visualize_results(
     metrics_df: pd.DataFrame,
     df_ind: pd.DataFrame,
@@ -188,7 +226,7 @@ def visualize_results(
 ) -> None:
     """Two panels: per-metric Independence and set-wise Dissociability."""
     print("\n" + "=" * 70)
-    print("STEP 4: VISUALIZATION")
+    print("STEP 5: VISUALIZATION")
     print("=" * 70)
 
     score_matrix = metrics_df.values
@@ -247,6 +285,7 @@ def main() -> None:
         df_ind, score_cols, healthy_pool, lambda_D=1.0, lambda_I=0.5
     )
     ev = evaluate_selected_suite(suite, df_ind, score_cols)
+    check_bilateral_dissociability(metrics_df, suite)
     visualize_results(metrics_df, df_ind, suite)
 
     print("\n" + "=" * 70)

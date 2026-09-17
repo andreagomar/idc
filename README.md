@@ -34,8 +34,8 @@ idc/
 │   ├── xplainers.py      # Attribution method wrappers
 │   ├── axioms/           # IDC requirements (package)
 │   │   ├── informativeness.py # Health check / degeneracy flags
-│   │   ├── independence.py    # Distance-correlation independence
-│   │   ├── dissociability.py  # Pairwise Spearman / dCor / MI redundancy
+│   │   ├── independence.py    # Distance-correlation independence (biased + bias-corrected)
+│   │   ├── dissociability.py  # Set-wise redundancy: dCor, predictive R², bilateral check
 │   │   ├── coverage.py        # Axiom coverage scoring
 │   │   └── greedy.py          # Greedy minimal metric suite selection
 │   └── metrics/
@@ -54,6 +54,7 @@ idc/
 │   ├── 04_axioms.ipynb
 │   ├── 05_meta_evaluation.ipynb
 │   ├── 06_sensitivity.ipynb
+│   ├── 07_revision.ipynb
 │   └── 99_quantus_validation_layer.ipynb
 ├── xample/               # Standalone worked example (mock data + runnable script)
 ├── artifacts/            # Serialized models, splits, metric scores, figures
@@ -67,12 +68,13 @@ idc/
 
 | Notebook | Phase | Description |
 | :--- | :--- | :--- |
-| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP x2, XGBoost x1); verify functional equivalence (hard margin \|Δ\| < 0.04); serialize weights and splits. |
+| `01_setup.ipynb` | Setup | Train 3 models per dataset (MLP x2, XGBoost x1); verify functional equivalence (soft target \|Δ\| < 0.02, hard cap 0.04 — two D1 pairs land between the two); serialize weights and splits. |
 | `02_explanations.ipynb` | Attribution | Generate attributions for IG, SmoothGrad, DeepLIFT, KernelSHAP, LIME, TreeSHAP, and random baseline (RND) over N=150 sampled instances. |
 | `03_metrics.ipynb` | Metrics | Compute AOPC, Infidelity, Completeness, Sensitivity-N, Lipschitz, Stability, Gini, Causal Alignment (CA), Coherence (CC); pairwise Rank-Disagreement and Mutual Information. Fairness (EQL, EQT) is computed on D2 as a model-level audit but is **not** a mapped property (declared coverage gap). |
 | `04_axioms.ipynb` | Axioms | Evaluate informativeness per metric, independence per method, dissociability per pair, coverage per method; greedily select minimal method suite per context. |
 | `05_meta_evaluation.ipynb` | Meta-evaluation | Apply IDC framework to metrics-as-subjects: identify redundant metrics, prove naive fidelity-only suite fails coverage, derive the minimal metric suite. |
 | `06_sensitivity.ipynb` | Sensitivity | Parameter sweeps (λ_D, λ_I, τ_health), 2D grid search, bootstrap stability (B=500). |
+| `07_revision.ipynb` | Estimator audit | Probe the estimator choices behind Ind/Dis: noise floor of the biased dCor at the study's sample sizes, biased vs bias-corrected independence, set-wise dCor vs predictive reconstructibility, and the suite under a balanced score matrix. Writes to `artifacts/revision/`; does not overwrite NB01–NB06. |
 | `99_quantus_validation_layer.ipynb` | Validation | Cross-validate findings against the Quantus library; document degeneracy failures on tabular regression; confirm redundancy cluster structure across toolkits. |
 
 ---
@@ -87,7 +89,9 @@ The framework maps every metric to a **referent** — the truth-maker it is meas
 | PARS | Parsimony (referent: the explanation form) | Gini index |
 | ROB | Robustness (referent: input perturbation) | Sensitivity-N, Local Lipschitz, Stability Rank |
 
-FAITH absorbs functional fidelity, completeness, model-causality (CA) and coherence-to-`f` (CC): these all share the `f`-referent and are therefore not mutually dissociable here — they form the empirical faithfulness cluster. **CA and CC are kept in the pool as FAITH candidates and demoted by the Independence/Dissociability requisites, not by hand** (see below).
+FAITH absorbs functional fidelity, completeness, model-causality (CA) and coherence-to-`f` (CC): these all share the `f`-referent and are therefore not mutually dissociable here — they form the empirical faithfulness cluster.
+
+**How CA, CC and STAB leave the selection.** All three are mapped metrics, but none of them is in the Level-2 score matrix that NB05 builds (`EXCLUDE_L2` in NB05/NB06), so they carry no Independence or Dissociability score and enter the greedy at 0.0 on both soft terms. They are therefore demoted by **Coverage**, not by measured redundancy: CA and CC map to FAITH, which the suite already covers. Of the three, only CC is genuinely sparse (NaN for TreeSHAP/XGBoost and RND); CA and STAB are computed in every context.
 
 Declared open gaps (no measurable explanation-dependent metric in this pipeline): Fairness (FA), Comprehensibility (CR), Transparency (TR), Contrastivity (CT), world-Causality (CAUSAL).
 
@@ -108,7 +112,7 @@ Only 1 of 9 metrics (LIPS) has a Spearman independence score above 0.5 — and u
 | COMP – STAB | 0.817 | Faithfulness and stability rank methods alike |
 | CA – SENS | 0.651 | Model-causality tracks sensitivity |
 
-This redundancy is confirmed externally: Quantus's `Complexity` metric correlates at ρ = -1.0 with GINI, and `FaithfulnessCorrelation` at ρ = 0.9 with SENS — both from a separate library on the same data.
+This redundancy is echoed externally: Quantus's `Complexity` correlates at ρ = −1.0 with GINI and `FaithfulnessCorrelation` at ρ = +1.0 with SENS — a separate library on the same data. Note that the Quantus cross-check ranks only **five** explanation methods, so |ρ| = 1.0 is the attainable ceiling there; treat it as consistent with the internal result rather than as independent confirmation.
 
 ### 2. More metrics ≠ more coverage
 
@@ -130,18 +134,20 @@ Under distance correlation the tabular metric landscape is strongly collapsed (o
 
 ### 4. Standard toolkits fail on tabular regression
 
-Four of seven Quantus metrics are degenerate on tabular regression data:
+Four Quantus metrics are degenerate on tabular regression data and are documented but excluded from the cross-check:
 
-| Metric | Failure |
-| :--- | :--- |
-| PixelFlipping | Constant = 1.0; MLP is sensitive to all features |
-| MonotonicityCorrelation | 100% NaN; softmax collapses scalar output to 1.0 |
-| EffectiveComplexity | Saturates at d=8; all features exceed threshold |
-| Infidelity | IMAGE-only API; hardcoded 2D spatial logic |
+| Metric | Failure | Evidence |
+| :--- | :--- | :--- |
+| PixelFlipping | Near-constant across methods; the MLP responds to every feature | mean 0.615, CV 0.042 |
+| MonotonicityCorrelation | All NaN; softmax collapses a scalar output to 1.0 | no finite values |
+| EffectiveComplexity | Saturates at d = 8; every feature exceeds the threshold | mean 7.996, std 0.005 |
+| Infidelity | IMAGE-only API; hardcoded 2D spatial logic | never returns a score |
+
+The five that survive (`AOPC_proxy`, `FaithfulnessCorrelation`, `MaxSensitivity`, `LocalLipschitzEstimate`, `Complexity`) are the ones used in the correlation matrix above. `AOPC_proxy` is NB03's own AOPC, loaded as the faithfulness axis because PixelFlipping is degenerate.
 
 ### 5. Method suite: context-dependent selection is necessary
 
-Full axiom coverage is achieved in **5 of 6 contexts** (only D1 · f2 falls short). No single fixed method works across all contexts:
+Full coverage — meaning the suite covers every family that *any* method can cover in that context — is achieved in **5 of 6 contexts** (only D1 · f2 falls short). This is a weaker claim than it looks on D2: fidelity is not coverable there by any method, so "full" means two families out of three. No single fixed method works across all contexts:
 
 | Context | Minimal suite | Families covered | Full coverage |
 | :--- | :--- | :--- | :--- |
@@ -234,15 +240,27 @@ aopc_scores = aopc(phi, X_test[:150], predict_fn, baseline=X_train.mean(0))
 
 # From a metrics_results table, build the standardized score matrix, then the
 # per-metric independence and set-wise dissociability inputs the greedy needs.
+# Rows with missing values are dropped (with a warning), so metric_names holds
+# the metrics actually present and column i of the matrix is metric_names[i].
 score_matrix, metric_names = build_metric_score_matrix(metrics_df, metric_cols)
-df_ind = compute_metric_independence_l2(score_matrix, metric_names)
 score_cols = score_cols_from_matrix(score_matrix, metric_names)
+
+# compute_metric_independence_l2 emits `ind_score`; the greedy reads `Ind_score`.
+df_ind = (
+    compute_metric_independence_l2(score_matrix, metric_names)[["metric", "ind_score"]]
+    .rename(columns={"ind_score": "Ind_score"})
+)
 
 # Build the minimal metric suite (2nd arg is score_cols, not a pairs frame)
 suite, covered, gaps, trace = greedy_minimal_suite(
     df_ind, score_cols, PROPERTIES_MEASURED, healthy_pool,
     lambda_D=1.0, lambda_I=0.5, metric_to_props=METRIC_TO_PROPS,
 )
+
+# Dissociability is bilateral: suite members must be irreducible (rho low),
+# discarded metrics must be reconstructible from the suite (rho high).
+from idc.axioms import bilateral_dissociability
+print(bilateral_dissociability(score_matrix, metric_names, suite))
 ```
 
 ---

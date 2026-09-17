@@ -16,9 +16,12 @@ columns:
   dCor), precomputed because Independence is a *pairwise* property.
 - ``score_cols`` : a dict mapping each short metric name (``"_mean"`` stripped) to
   its standardized score column. Used to compute *set-wise* Dissociability on the
-  fly -- ``1 - dCor(mu, joint of a set)`` -- so Dissociability is reconstructibility
-  from a *group*, genuinely distinct from pairwise Independence. Build it with
-  :func:`idc.axioms.dissociability.score_cols_from_matrix`.
+  fly -- ``1 - redundancy(mu, joint of a set)`` -- so Dissociability is
+  reconstructibility from a *group*, genuinely distinct from pairwise
+  Independence. Build it with
+  :func:`idc.axioms.dissociability.score_cols_from_matrix`. The redundancy
+  estimator defaults to ``setwise_dcor``; pass ``redundancy_fn`` to swap in
+  :func:`idc.axioms.dissociability.predictive_redundancy` instead.
 
 Selection is **lexicographic**: coverage gain dominates, and the soft terms
 (set-wise Dissociability against the current suite, Independence) only break ties
@@ -26,7 +29,8 @@ among equally-covering candidates. This guarantees coverage dominance -- no metr
 is added unless it advances coverage -- for *any* weights ``lambda_D``, ``lambda_I``.
 """
 
-from typing import Optional
+import warnings
+from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -51,21 +55,28 @@ def _setwise_dissociability(
     metric: str,
     metric_set: set[str],
     score_cols: dict[str, np.ndarray],
+    redundancy_fn: Optional[Callable[[np.ndarray, np.ndarray], float]] = None,
 ) -> float:
     """
     Set-wise dissociability of ``metric`` against a set of other metrics:
-    ``1 - dCor(metric, joint of metric_set)``.
+    ``1 - redundancy(metric, joint of metric_set)``.
 
     Args:
         metric: Full metric name (e.g. ``"AOPC_mean"``).
         metric_set: Full metric names to measure redundancy against. ``metric``
             itself is ignored if present. Empty -> returns 0.0.
         score_cols: Short-name -> standardized column lookup.
+        redundancy_fn: Redundancy estimator taking (col, rest) and returning a
+            value in [0, 1]. Defaults to :func:`setwise_dcor`. Pass
+            :func:`idc.axioms.dissociability.predictive_redundancy` to score
+            reconstructibility instead of joint dependence.
 
     Returns:
         Dissociability in [0, 1]; 0.0 when the set is empty or columns are
         missing. High = carries information the set lacks (dissociable).
     """
+    if redundancy_fn is None:
+        redundancy_fn = setwise_dcor
     col = score_cols.get(metric.replace("_mean", ""))
     if col is None:
         return 0.0
@@ -77,7 +88,7 @@ def _setwise_dissociability(
     if not others:
         return 0.0
     rest = np.column_stack(others)
-    return float(np.clip(1.0 - setwise_dcor(col, rest), 0.0, 1.0))
+    return float(np.clip(1.0 - redundancy_fn(col, rest), 0.0, 1.0))
 
 
 def evaluate_suite(
@@ -85,6 +96,7 @@ def evaluate_suite(
     df_ind: pd.DataFrame,
     score_cols: dict[str, np.ndarray],
     tau_dis: float = 0.5,
+    redundancy_fn: Optional[Callable[[np.ndarray, np.ndarray], float]] = None,
 ) -> dict[str, object]:
     """
     Evaluate a metric suite on Independence (Ind_mean) and Dissociability (Dis_rate).
@@ -100,6 +112,11 @@ def evaluate_suite(
         tau_dis: A suite metric counts as dissociable when its set-wise
             dissociability against the rest of the suite exceeds ``tau_dis``.
             Defaults to 0.5.
+        redundancy_fn: Redundancy estimator forwarded to the set-wise
+            dissociability term. Defaults to ``setwise_dcor``. Pass the same
+            estimator used by :func:`greedy_minimal_suite`, otherwise the
+            reported ``Dis_rate`` and the selection come from different
+            measures.
 
     Returns:
         Dict with keys:
@@ -110,6 +127,14 @@ def evaluate_suite(
         - ``Dis_rate`` : fraction of suite metrics that are set-wise dissociable
                          against the rest of the suite (float, rounded to 3 dp).
                          None when the suite has fewer than two metrics.
+        - ``Dis_mean`` : mean set-wise dissociability across suite metrics, before
+                         thresholding. Reported alongside ``Dis_rate`` because the
+                         rate saturates whenever the whole distribution sits on one
+                         side of ``tau_dis``, and then only ``Dis_mean`` still
+                         carries the variation. None under the same condition.
+
+        Metrics whose dissociability cannot be estimated (non-finite score) are
+        excluded from both statistics rather than counted as non-dissociable.
     """
     if not suite:
         return {"metrics": "", "size": 0, "Ind_mean": 0.0, "Dis_rate": None}
@@ -117,25 +142,33 @@ def evaluate_suite(
     ind_lookup = _build_independence_lookup(df_ind)
     ind_mean = float(np.mean([ind_lookup.get(m, 0.0) for m in suite]))
 
-    if len(suite) < 2:
-        dis_rate: Optional[float] = None
-    else:
-        flags: list[int] = []
+    dis_rate: Optional[float] = None
+    dis_mean: Optional[float] = None
+    if len(suite) >= 2:
+        scores: list[float] = []
         for m in suite:
             if score_cols.get(m.replace("_mean", "")) is None:
                 continue
             others = suite - {m}
             if not any(s.replace("_mean", "") in score_cols for s in others):
                 continue
-            dis = _setwise_dissociability(m, others, score_cols)
-            flags.append(int(dis > tau_dis))
-        dis_rate = float(np.mean(flags)) if flags else None
+            dis = _setwise_dissociability(m, others, score_cols, redundancy_fn)
+            # A non-finite score means the estimator could not be computed -- a
+            # column that went constant after standardization, for instance.
+            # Drop it: `nan > tau` is False, so keeping it would silently count
+            # as "not dissociable" and bias Dis_rate downwards.
+            if np.isfinite(dis):
+                scores.append(dis)
+        if scores:
+            dis_rate = float(np.mean([s > tau_dis for s in scores]))
+            dis_mean = float(np.mean(scores))
 
     return {
         "metrics": ",".join(sorted(m.replace("_mean", "") for m in suite)),
         "size": len(suite),
         "Ind_mean": round(ind_mean, 3),
         "Dis_rate": round(dis_rate, 3) if dis_rate is not None else None,
+        "Dis_mean": round(dis_mean, 3) if dis_mean is not None else None,
     }
 
 
@@ -148,6 +181,7 @@ def greedy_minimal_suite(
     lambda_I: float = 0.5,
     metric_to_props: Optional[dict[str, set[str]]] = None,
     verbose: bool = True,
+    redundancy_fn: Optional[Callable[[np.ndarray, np.ndarray], float]] = None,
 ) -> tuple[set[str], set[str], set[str], list[dict[str, object]]]:
     """
     Select a minimal metric suite by greedy lexicographic set-cover.
@@ -186,6 +220,8 @@ def greedy_minimal_suite(
             Defaults to ``METRIC_TO_PROPS`` from :mod:`idc.config` when None.
         verbose: If True, prints one line per selection step to stdout.
             Defaults to True.
+        redundancy_fn: Redundancy estimator forwarded to the set-wise
+            dissociability term. Defaults to ``setwise_dcor``.
 
     Returns:
         Tuple of (suite, covered, gaps, trace) where:
@@ -196,6 +232,10 @@ def greedy_minimal_suite(
         - trace   : list of per-step selection dicts with keys
                     ``step``, ``metric``, ``gain``, ``mean_dis_with_S``,
                     ``ind``, ``score``, and ``new_props``.
+
+    Warns:
+        UserWarning: When a pooled candidate has no column in ``score_cols``,
+            since it is then scored 0.0 on both soft terms by default.
     """
     if metric_to_props is None:
         from idc.config import METRIC_TO_PROPS
@@ -203,6 +243,19 @@ def greedy_minimal_suite(
         metric_to_props = METRIC_TO_PROPS
 
     ind_lookup = _build_independence_lookup(df_ind)
+
+    # A candidate with no score column scores Ind = Dis = 0 by default, so it can
+    # never win a tie-break. That is demotion by absence, not by measured
+    # redundancy -- surface it rather than letting it look like a finding.
+    unscored = [m for m in healthy_pool if m.replace("_mean", "") not in score_cols]
+    if unscored:
+        warnings.warn(
+            f"{sorted(unscored)} are in the candidate pool but have no score "
+            "column; they are scored 0.0 on Independence and Dissociability and "
+            "can only be selected if no scored metric covers the same property.",
+            stacklevel=2,
+        )
+
     available: set[str] = set(healthy_pool)
     suite: set[str] = set()
     covered: set[str] = set()
@@ -215,14 +268,14 @@ def greedy_minimal_suite(
         candidates: list[tuple[str, int, float, float, float, list[str]]] = []
 
         for m in sorted(available):
-            new_props = (metric_to_props.get(m, set()) - covered) & target_props
-            if not new_props:
+            cand_props = (metric_to_props.get(m, set()) - covered) & target_props
+            if not cand_props:
                 continue
-            gain = len(new_props)
+            gain = len(cand_props)
             ind = ind_lookup.get(m, 0.0)
-            dism = _setwise_dissociability(m, suite, score_cols)
+            dism = _setwise_dissociability(m, suite, score_cols, redundancy_fn)
             soft = lambda_D * dism + lambda_I * ind
-            candidates.append((m, gain, ind, dism, soft, sorted(new_props)))
+            candidates.append((m, gain, ind, dism, soft, sorted(cand_props)))
 
         if not candidates:
             break

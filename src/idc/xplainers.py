@@ -371,9 +371,8 @@ def attribute_lime(
             for fidx, w in exp.as_map()[0]:
                 attrs[i, fidx] = w
         else:
-            cls = int(
-                target_class[i] if not np.isscalar(target_class) else target_class
-            )
+            tc = np.asarray(target_class, dtype=int)
+            cls = int(tc if tc.ndim == 0 else tc[i])
             exp = explainer.explain_instance(
                 X[i],
                 predict_fn,

@@ -154,9 +154,11 @@ def test_evaluate_suite_metrics_string_uses_short_names():
     )
     result = evaluate_suite({"AOPC_mean", "GINI_mean"}, df_ind, _no_scores())
     # short names (no '_mean') should appear
-    assert "AOPC" in result["metrics"]
-    assert "GINI" in result["metrics"]
-    assert "_mean" not in result["metrics"]
+    metrics = result["metrics"]
+    assert isinstance(metrics, str)
+    assert "AOPC" in metrics
+    assert "GINI" in metrics
+    assert "_mean" not in metrics
 
 
 def test_evaluate_suite_unknown_metric_ind_defaults_to_zero():

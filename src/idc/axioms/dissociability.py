@@ -5,14 +5,23 @@
 """
 Dissociability axiom: evaluating metric and method dissociability.
 - Level 1 (methods): a pair is dissociable when rank disagreement and MI are high.
-- Level 2 (metrics): a pair is dissociable when distance correlation is low.
+- Level 2 (metrics): set-wise, not pairwise -- a metric is dissociable when it is
+  not reconstructible from the joint of the others. Two estimators:
+  ``setwise_dcor`` (joint dependence; note it decreases when the comparison set
+  gains columns unrelated to the target) and ``predictive_redundancy``
+  (out-of-sample R^2), which measures reconstructibility directly.
+- ``bilateral_dissociability`` applies the condition to both sides of the
+  partition a suite induces: irreducibility inside, sufficiency outside.
 """
 
 import dcor
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.feature_selection import mutual_info_regression
+from sklearn.metrics import r2_score
+from sklearn.model_selection import KFold, LeaveOneOut, cross_val_predict
 
 
 def is_dissociable(
@@ -421,6 +430,148 @@ def compute_setwise_dissociability(
         pd.DataFrame(rows)
         .sort_values("dis_score", ascending=False)
         .reset_index(drop=True)
+    )
+
+
+# ── Predictive redundancy (bilateral Dissociability) ─────────────────────────
+#
+# Multivariate dCor answers "how dependent is mu on the joint distribution of
+# T?", which is NOT the same question as "is mu reconstructible from T?". It is
+# also diluted by irrelevant dimensions: appending columns unrelated to mu makes
+# the pairwise distances in T noise-dominated, so dCor(mu, T) *decreases*. In the
+# published run COMP has dCor 0.906 with its twin INFD, yet dCor 0.721 against a
+# set that contains INFD -- it scores as more dissociable from the group than
+# from a member of that group. That is a false negative on redundancy.
+#
+# Reconstructibility is a regression question, so estimate it by regression:
+#
+#     rho(mu | T) = out-of-sample R^2 of a non-parametric model predicting mu
+#                   from T.
+#
+# A tree ensemble ignores irrelevant columns, so rho does not dilute. The same
+# quantity expresses both halves of Dissociability, on complementary sets:
+#
+#     mu in S      : rho(mu | S \ {mu}) low   -> irreducible, keep it
+#     mu not in S  : rho(mu | S)        high  -> reconstructible, safe to drop
+
+
+def predictive_redundancy(
+    col: np.ndarray,
+    rest: np.ndarray,
+    seed: int = 0,
+    n_estimators: int = 200,
+    loo_max_n: int = 30,
+) -> float:
+    """
+    Reconstructibility of one metric from a set of others: ``rho(mu | T)``.
+
+    Fits a random forest predicting ``col`` from ``rest`` under cross-validation
+    and returns the out-of-sample coefficient of determination over the pooled
+    held-out predictions.
+
+    Leave-one-out is used while ``n_obs <= loo_max_n`` -- the regime this
+    framework operates in, where every observation counts -- and 5-fold beyond
+    it, since LOO costs one model fit per observation.
+
+    Args:
+        col: 1-D array of shape (n_obs,) for the target metric.
+        rest: 2-D array of shape (n_obs, k) stacking the predictor metrics.
+            ``k`` may be 0, in which case there is nothing to reconstruct from.
+        seed: Random state for the forest. Defaults to 0.
+        n_estimators: Trees in the forest. Defaults to 200.
+        loo_max_n: Largest sample size still scored with leave-one-out; above
+            it, 5-fold is used. Defaults to 30.
+
+    Returns:
+        Reconstructibility in [0, 1]; 0.0 when ``rest`` has no columns or fewer
+        than three observations are available. High = the set already carries
+        this metric's signal (redundant); low = it carries signal the set lacks.
+        Negative out-of-sample R^2 (worse than predicting the mean) clips to 0.
+    """
+    col = np.asarray(col, dtype=float)
+    rest = np.asarray(rest, dtype=float)
+    if rest.ndim == 1:
+        rest = rest.reshape(-1, 1)
+    if rest.shape[1] == 0 or len(col) < 3:
+        return 0.0
+    # Single-threaded on purpose: n is tiny in this framework's regime, so
+    # joblib worker startup costs more than the fits it parallelises.
+    model = RandomForestRegressor(n_estimators=n_estimators, random_state=seed)
+    cv = (
+        LeaveOneOut()
+        if len(col) <= loo_max_n
+        else KFold(n_splits=5, shuffle=True, random_state=seed)
+    )
+    preds = cross_val_predict(model, rest, col, cv=cv)
+    return float(np.clip(r2_score(col, preds), 0.0, 1.0))
+
+
+def bilateral_dissociability(
+    score_matrix: np.ndarray,
+    metric_names: list[str],
+    suite: set[str],
+    tau: float = 0.5,
+    seed: int = 0,
+    n_estimators: int = 200,
+) -> pd.DataFrame:
+    """
+    Evaluate both halves of Dissociability for a candidate suite.
+
+    For every metric in the pool, computes ``rho`` against the relevant
+    comparison set and flags whether it satisfies its side of the condition:
+
+    - suite members are compared against the rest of the suite and pass when
+      ``rho < tau`` (irreducible: they add something the suite lacks);
+    - discarded metrics are compared against the whole suite and pass when
+      ``rho > tau`` (sufficient: the suite reconstructs them, so dropping them
+      loses nothing).
+
+    Args:
+        score_matrix: ndarray of shape (n_obs, n_metrics), standardized.
+        metric_names: Full metric names (e.g. ``"AOPC_mean"``), length n_metrics.
+        suite: Selected metric names. Entries absent from ``metric_names`` are
+            ignored.
+        tau: Shared threshold for both sides. Defaults to 0.5.
+        seed: Forwarded to :func:`predictive_redundancy`. Defaults to 0.
+        n_estimators: Forwarded to :func:`predictive_redundancy`. Defaults to 200.
+
+    Returns:
+        DataFrame with columns [metric, side, compared_against, rho, passes],
+        where ``side`` is ``'in_suite'`` or ``'discarded'``. Suite members are
+        listed first, each block sorted by ``rho``.
+    """
+    idx = {name: i for i, name in enumerate(metric_names)}
+    in_suite = [m for m in metric_names if m in suite]
+    discarded = [m for m in metric_names if m not in suite]
+
+    rows = []
+    for metric in metric_names:
+        member = metric in suite
+        against = [m for m in in_suite if m != metric]
+        if not against:
+            continue
+        rest = score_matrix[:, [idx[m] for m in against]]
+        rho = predictive_redundancy(
+            score_matrix[:, idx[metric]], rest, seed=seed, n_estimators=n_estimators
+        )
+        rows.append(
+            {
+                "metric": metric,
+                "side": "in_suite" if member else "discarded",
+                "compared_against": ",".join(
+                    m.replace("_mean", "") for m in sorted(against)
+                ),
+                "rho": round(rho, 3),
+                "passes": bool(rho < tau) if member else bool(rho > tau),
+            }
+        )
+
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df["_order"] = (df["side"] != "in_suite").astype(int)
+    return (
+        df.sort_values(["_order", "rho"]).drop(columns="_order").reset_index(drop=True)
     )
 
 

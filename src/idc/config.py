@@ -63,7 +63,7 @@ SEED_SAMPLE = 11
 TH = dict(
     aopc_adj_min=0.10,  # AOPC - AOPC(RND) > value
     gini_min=0.50,  # cobers Sparsity
-    stability_min=0.40,  # cobers Robustness rank (not used: STAB excluded per artefact)
+    stability_min=0.40,  # cobers Robustness rank
     rankdis_dissoc=0.70,  # disociable pair if RankDis > value
     indep_top_pct=0.75,  # independent method if it outranges P75 in a single metric
     indep_min_triggers=2,  # Ind requires to outrange P75/P25 in >= 2 metrics
@@ -97,9 +97,14 @@ LOWER_BETTER = [
 # Referent-indexed mapping: every metric maps to the truth-maker it is measured
 # against. FF/CL/model-causality/coherence all share the f-referent and collapse
 # into FAITH (they are not mutually dissociable here); GINI is the only PARS
-# metric; SENS/LIPS/STAB are ROB. CA_mean and CC_mean are kept in the pool as
-# FAITH candidates — the framework demotes them by Independence/Dissociability
-# rather than by hand.
+# metric; SENS/LIPS/STAB are ROB.
+#
+# CA_mean, CC_mean and STAB_mean are mapped and stay in the candidate pool, but
+# NB05/NB06 keep them out of the Level-2 score matrix (`EXCLUDE_L2`), so they
+# reach the greedy with Ind = Dis = 0.0 and can never win a tie-break. They are
+# therefore demoted by *Coverage* — CA and CC map to FAITH, which one cheaper
+# metric already covers — and not by measured redundancy. Only CC is genuinely
+# sparse; CA and STAB are computed in every context.
 METRIC_TO_PROPS = {
     "AOPC_mean": {"FAITH"},
     "INFD_mean": {"FAITH"},

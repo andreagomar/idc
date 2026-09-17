@@ -101,7 +101,7 @@ def load_adult() -> pd.DataFrame:
     except Exception as e:
         print(f"UCI load failed ({e}). Falling back to fetch_openml...")
         bunch = fetch_openml("adult", version=2, as_frame=True)
-        df: pd.DataFrame = (
+        df = (
             bunch.frame.rename(columns={"class": "income"})
             .dropna()
             .reset_index(drop=True)
